@@ -1,0 +1,74 @@
+
+%SYS-3-BADBLOCK: Bad block pointer 484E0
+-Traceback= 30E37E6 30E3EC6 30E2FBA 30E333E 30E5B90 30E1A1E 3124310 3020740 100057A 100B460
+%SYS-6-MTRACE: malloc: addr,pc
+        0,0               0,0               0,0               0,0       
+        0,0               0,0               0,0               0,0       
+%SYS-6-MTRACE: free: addr,pc
+        0,0               0,0               0,0               0,0       
+        0,0               0,0               0,0               0,0       
+%SYS-6-BLKINFO: Freespace does not end at end of the pool blk 484E0, words 782, alloc 25AC0000, , dealloc 4, rfcnt 84E00001
+%SYS-6-MEMDUMP: 0x484E0: 0xAB1234CD 0x0 0x0 0x30E275C
+%SYS-6-MEMDUMP: 0x484F0: 0x0 0x0 0x1C324 0x2DB57E
+
+%Software-forced reload
+
+Queued messages:
+%SCHED-2-WATCH: Attempt to dequeue uninitialized watched queue (address 0).
+-Process= "*Init*", ipl= 0
+-Traceback= 312B3AE 3104D6A 3155DAC 30E3806 30E3EC6 30E2FBA 30E333E 30E5B90 30E1A1E 3124310 3020740 100057A 100B460
+
+같같같같같같같같같
+%SYS-3-BADBLOCK: Bad block pointer 484E0
+-Traceback= 30E37E6 30E3EC6 30E2FBA 30E333E 30E5B90 30E1A1E 3124310 3020740 100057A 100B460
+%SYS-6-MTRACE: malloc: addr,pc
+        0,0               0,0               0,0               0,0       
+        0,0               0,0               0,0               0,0       
+%SYS-6-MTRACE: free: addr,pc
+        0,0               0,0               0,0               0,0       
+        0,0               0,0               0,0               0,0       
+%SYS-6-BLKINFO: Freespace does not end at end of the pool blk 484E0, words 782, alloc 25AC0000, , dealloc 4, rfcnt 84E00001
+%SYS-6-MEMDUMP: 0x484E0: 0xAB1234CD 0x0 0x0 0x30E275C
+%SYS-6-MEMDUMP: 0x484F0: 0x0 0x0 0x1C324 0x2DB57E
+
+%Software-forced reload
+
+Queued messages:
+%SCHED-2-WATCH: Attempt to dequeue uninitialized watched queue (address 0).
+-Process= "*Init*", ipl= 0
+-Traceback= 312B3AE 3104D6A 3155DAC 30E3806 30E3EC6 30E2FBA 30E333E 30E5B90 30E1A1E 3124310 3020740 100057A 100B460
+--------------------------------------
+%SYS-3-MGDTIMER: Parent is a leaf, set_exptime_internal, timer = 3977C
+-Process= "*Init*", ipl= 5
+-Traceback= 310B15A 310B3CC 310B77A 310B822 3124F18 31243D0 3020740 100057A 100B460
+validblock_diagnose, code = 1
+
+current memory block, bp = 0x4E6D8, 
+memory pool type is Processor
+data check, ptr = 0x4E6FC
+
+next memory block, bp = 0x4EA80, 
+memory pool type is Processor
+data check, ptr = 0x4EAA4
+
+previous memory block, bp = 0x4E290, 
+memory pool type is Processor
+data check, ptr = 0x4E2B4
+%SYS-3-OVERRUN: Block overrun at 4E6D8 (redzone 0D0D0D0D)
+-Traceback= 30E364C 30E3EC6 30E2FBA 30E333E 30E9D64 30E7B84 30E6508 30E6810
+%SYS-6-MTRACE: malloc: addr,pc
+    4E2B4,30E3336     4DE6C,30E3336     4DA24,30E3336     4D9A8,30E3336 
+    4D92C,30E3336     4D8B0,30E3336     4CEB4,30E3336     4CE10,30E3336 
+%SYS-6-MTRACE: free: addr,pc
+        0,0               0,0               0,0               0,0       
+        0,0               0,0               0,0               0,0       
+%SYS-6-BLKINFO: Corrupted redzone blk 4E6D8, words 322, alloc 30E5B88, InUse, dealloc 30E5CEA, rfcnt 0
+%SYS-6-MEMDUMP: 0x4E6D8: 0xAB1234CD 0xFFFFFFFE 0x0 0x30EFC0D
+%SYS-6-MEMDUMP: 0x4E6E8: 0x30E5B88 0x4EA80 0x4E2A4 0x80000142
+
+%Software-forced reload
+
+Queued messages:
+%SCHED-2-WATCH: Attempt to dequeue uninitialized watched queue (address 0).
+-Process= "Init", ipl= 0, pid= 1
+-Traceback= 312B3AE 3104D6A 3155DAC 30E3806 30E3EC6 30E2FBA 30E333E 30E9D64 30E7B84 30E6508 30E6810

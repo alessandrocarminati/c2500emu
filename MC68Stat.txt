@@ -1,0 +1,337 @@
+000001C0 cycles ago, last of 0000FDB9 of which 00000850 before a Bcc -> [       ] 0x001 rts
+00000198 cycles ago, last of 00004422 of which 00000F2F before a Bcc -> [CVZNX  ] 0x003 rte
+00FAE122 cycles ago, last of 00000011 of which 00000000 before a Bcc -> [       ] 0x006 oritosr
+00FA44E6 cycles ago, last of 00000005 of which 00000000 before a Bcc -> [       ] 0x010 movec
+000001C6 cycles ago, last of 0000772A of which 00000000 before a Bcc -> [       ] 0x011 unlk
+000001E6 cycles ago, last of 00007730 of which 00000009 before a Bcc -> [       ] 0x013 linkw
+0000737C cycles ago, last of 00000AFA of which 00000002 before a Bcc -> [C ZN   ] 0x017 ext_b_to_l
+00FAE2EE cycles ago, last of 00000011 of which 00000000 before a Bcc -> [       ] 0x019 trap
+00FADF98 cycles ago, last of 00000022 of which 00000000 before a Bcc -> [       ] 0x01A moveusp
+000062FC cycles ago, last of 000004B7 of which 000004B6 before a Bcc -> [  Z    ] 0x01B tst_w
+00000254 cycles ago, last of 0000FCFD of which 0000FC79 before a Bcc -> [C ZN   ] 0x01C tst_l
+000001A4 cycles ago, last of 00007BEB of which 00007BDD before a Bcc -> [C ZN   ] 0x01D tst_b
+00FC7A12 cycles ago, last of 00000006 of which 00000000 before a Bcc -> [C  NX  ] 0x020 subi_l
+0000785C cycles ago, last of 00000BF5 of which 000004A2 before a Bcc -> [       ] 0x02A pea
+00F19E2A cycles ago, last of 00000027 of which 00000000 before a Bcc -> [  Z    ] 0x02B ori_w
+00F230BC cycles ago, last of 00000006 of which 00000000 before a Bcc -> [  ZN   ] 0x02D ori_b
+00FAE0D2 cycles ago, last of 00000011 of which 00000000 before a Bcc -> [   N   ] 0x02E not_w
+00FAE762 cycles ago, last of 00000001 of which 00000000 before a Bcc -> [       ] 0x02F not_l
+00F25C2C cycles ago, last of 00000005 of which 00000000 before a Bcc -> [  ZN   ] 0x030 not_b
+0000737A cycles ago, last of 00000522 of which 00000002 before a Bcc -> [C  NX  ] 0x035 neg_l
+000404E2 cycles ago, last of 00000531 of which 00000000 before a Bcc -> [  Z    ] 0x038 mulul
+00006412 cycles ago, last of 00007294 of which 00000001 before a Bcc -> [  Z    ] 0x03A movetosr
+000001AC cycles ago, last of 00006476 of which 00000001 before a Bcc -> [       ] 0x041 movem_l_to_regs
+00000214 cycles ago, last of 0000647B of which 00000001 before a Bcc -> [       ] 0x042 movem_l_to_mem
+0000644E cycles ago, last of 0000ADA6 of which 00000000 before a Bcc -> [       ] 0x043 movefromsr
+000001EE cycles ago, last of 0000595A of which 00000000 before a Bcc -> [       ] 0x047 jsr
+0004160A cycles ago, last of 00000084 of which 00000003 before a Bcc -> [       ] 0x048 jmp
+00F227BA cycles ago, last of 000000B4 of which 00000058 before a Bcc -> [  ZN   ] 0x04C divul
+0000789E cycles ago, last of 00000491 of which 00000490 before a Bcc -> [C ZN   ] 0x04E cmpi_w
+0004180C cycles ago, last of 0001F0F5 of which 0001EFEF before a Bcc -> [CVZN   ] 0x04F cmpi_l
+000076A4 cycles ago, last of 000156DC of which 0001569C before a Bcc -> [CVZN   ] 0x050 cmpi_b
+00F1A02A cycles ago, last of 00000032 of which 00000003 before a Bcc -> [ VZN   ] 0x054 clr_w
+0000635A cycles ago, last of 000058BD of which 00000023 before a Bcc -> [C ZN   ] 0x055 clr_l
+00490B90 cycles ago, last of 0002FE1A of which 00000000 before a Bcc -> [  ZN   ] 0x056 clr_b
+000001DA cycles ago, last of 00005DA9 of which 00005D9F before a Bcc -> [  Z    ] 0x05D btsti
+00041662 cycles ago, last of 00000026 of which 00000000 before a Bcc -> [       ] 0x05E bseti
+00006398 cycles ago, last of 00000508 of which 00000507 before a Bcc -> [  Z    ] 0x05F bftst
+00F230D4 cycles ago, last of 0000000C of which 00000000 before a Bcc -> [C  N   ] 0x061 bfins
+00F500DA cycles ago, last of 00000012 of which 00000000 before a Bcc -> [  Z    ] 0x063 bfextu
+000418C8 cycles ago, last of 00000071 of which 00000000 before a Bcc -> [  Z    ] 0x067 bclri
+00006452 cycles ago, last of 000072B8 of which 00000001 before a Bcc -> [  ZN   ] 0x069 andi_w
+000002C8 cycles ago, last of 00001013 of which 00000004 before a Bcc -> [C ZN   ] 0x06A andi_l
+00F230C8 cycles ago, last of 00000004 of which 00000002 before a Bcc -> [  Z    ] 0x06B andi_b
+00F1A552 cycles ago, last of 000002F8 of which 000002EF before a Bcc -> [C ZNX  ] 0x06D addi_l
+00F394A4 cycles ago, last of 0000008E of which 0000004A before a Bcc -> [C ZNX  ] 0x06E addi_b
+00F43F18 cycles ago, last of 00000002 of which 00000000 before a Bcc -> [  Z    ] 0x094 lsr_l_Dn_Dm
+00F4700A cycles ago, last of 00000001 of which 00000000 before a Bcc -> [       ] 0x096 lsri_w
+00041EE4 cycles ago, last of 000001D9 of which 00000000 before a Bcc -> [C Z X  ] 0x097 lsri_l
+00006458 cycles ago, last of 00007286 of which 00000000 before a Bcc -> [    X  ] 0x09C lsli_w
+00F2276E cycles ago, last of 0000000A of which 00000000 before a Bcc -> [C ZNX  ] 0x0A8 asr_l
+00006392 cycles ago, last of 000004E3 of which 00000000 before a Bcc -> [C Z X  ] 0x0AB asri_l
+00F227C0 cycles ago, last of 00000003 of which 00000000 before a Bcc -> [  Z    ] 0x0AE asl_l
+00041F1E cycles ago, last of 0000058C of which 00000000 before a Bcc -> [C   X  ] 0x0B1 asli_l
+00FCA4C2 cycles ago, last of 000E1C98 of which 00000000 before a Bcc -> [       ] 0x0BA dbcc
+000063B8 cycles ago, last of 0000945A of which 00000000 before a Bcc -> [       ] 0x0BF bsr
+000002AC cycles ago, last of 0000626D of which 00000002 before a Bcc -> [       ] 0x0C0 bra
+00006358 cycles ago, last of 00001BE2 of which 00000001 before a Bcc -> [C  NX  ] 0x0C1 subq_w
+0000642C cycles ago, last of 0001559F of which 00000265 before a Bcc -> [C ZNX  ] 0x0C2 subq_l
+0000756A cycles ago, last of 000004B1 of which 00000002 before a Bcc -> [C ZNX  ] 0x0C7 sub_l_ea_Dn
+0000757C cycles ago, last of 000002D3 of which 0000001D before a Bcc -> [       ] 0x0C8 sub_l_ea_An
+00006450 cycles ago, last of 00003771 of which 00000000 before a Bcc -> [       ] 0x0CC or_w_ea_Dn
+00F1A000 cycles ago, last of 0000001F of which 00000000 before a Bcc -> [       ] 0x0CD or_w_Dn_ea
+000421BC cycles ago, last of 00000018 of which 00000000 before a Bcc -> [       ] 0x0CE or_l_ea_Dn
+00007898 cycles ago, last of 0000048F of which 00000000 before a Bcc -> [C ZN   ] 0x0D2 muluw
+00000278 cycles ago, last of 00002F7B of which 00000001 before a Bcc -> [       ] 0x0D4 lea
+00006466 cycles ago, last of 00003B15 of which 00003B09 before a Bcc -> [C ZN   ] 0x0DD cmp_w_ea_Dn
+00000004 cycles ago, last of 00282DDB of which 00282185 before a Bcc -> [CVZN   ] 0x0DF cmp_l_ea_Dn
+0000000E cycles ago, last of 00151969 of which 001515C7 before a Bcc -> [CVZN   ] 0x0E0 cmp_l_ea_An
+000073BA cycles ago, last of 00001D49 of which 00001D3C before a Bcc -> [C ZN   ] 0x0E1 cmp_b_ea_Dn
+00006350 cycles ago, last of 000008B4 of which 000004E1 before a Bcc -> [  ZN   ] 0x0EA and_l_ea_Dn
+00000016 cycles ago, last of 000798BB of which 00000319 before a Bcc -> [    X  ] 0x0EE addq_w
+000001FA cycles ago, last of 0008ACEB of which 00005483 before a Bcc -> [CVZNX  ] 0x0EF addq_l
+00040D22 cycles ago, last of 00000026 of which 00000000 before a Bcc -> [   N   ] 0x0F0 addq_b
+0004045A cycles ago, last of 000001F2 of which 00000169 before a Bcc -> [       ] 0x0F2 add_w_ea_An
+000404DA cycles ago, last of 001D1F3A of which 000E1AC1 before a Bcc -> [CVZNX  ] 0x0F4 add_l_ea_Dn
+000076D0 cycles ago, last of 00015210 of which 0000048E before a Bcc -> [       ] 0x0F5 add_l_ea_An
+0000026E cycles ago, last of 00001072 of which 00001017 before a Bcc -> [C ZNX  ] 0x0F6 add_l_Dn_ea
+00F57E8A cycles ago, last of 00000004 of which 00000000 before a Bcc -> [C      ] 0x0F7 add_b_ea_Dn
+0000737E cycles ago, last of 00000531 of which 00000000 before a Bcc -> [       ] 0x0F9 scc
+00006282 cycles ago, last of 000190E9 of which 0000002C before a Bcc -> [C ZN   ] 0x0FA moveq
+000001CC cycles ago, last of 00005A57 of which 0000048F before a Bcc -> [CVZN   ] 0x0FB move_w
+0000022E cycles ago, last of 002E6C77 of which 0000E616 before a Bcc -> [CVZN   ] 0x0FC move_l
+000001DE cycles ago, last of 00020BF6 of which 00000000 before a Bcc -> [CVZN   ] 0x0FD move_b
+00000000 cycles ago, last of 00515E75 of which 00000046 before a Bcc -> [       ] 0x101 bcc
+tracing
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000
+00000000

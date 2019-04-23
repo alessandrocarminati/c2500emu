@@ -1,0 +1,235 @@
+################ 11.3.1  #########################
+
+System Bootstrap, Version 4.14(9.1), SOFTWARE
+Copyright (c) 1986-1994 by cisco Systems
+2500 processor with 6144 Kbytes of main memory
+
+F3: 4732700+65404+336136 at 0x3000060
+
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco Internetwork Operating System Software 
+IOS (tm) 2500 Software (C2500-I-L), Version 11.3(1), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-1997 by cisco Systems, Inc.
+Compiled Mon 15-Dec-97 17:39 by richardd
+Image text-base: 0x03028280, data-base: 0x00001000
+
+
+%SYS-3-MGDTIMER: Parent is a leaf, timer init, timer = 81596.
+-Process= "Init", ipl= 4, pid= 2
+-Traceback= 3172BCE 3172C40 3172D14 3180DCE 3181148 318123A 311415C 310806A 3108326
+
+@#@EmuSYSMaster: unhandled TRAPcc 
+
+################ 11.2.16 #########################
+
+System Bootstrap, Version 4.14(9.1), SOFTWARE
+Copyright (c) 1986-1994 by cisco Systems
+2500 processor with 6144 Kbytes of main memory
+
+F3: 4237524+56160+236572 at 0x3000060
+
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco Internetwork Operating System Software 
+IOS (tm) 2500 Software (C2500-I-L), Version 11.2(16), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-1998 by cisco Systems, Inc.
+Compiled Tue 06-Oct-98 11:30 by ashah
+Image text-base: 0x0302300C, data-base: 0x00001000
+
+
+@#@EmuSYSMaster: unhandled TRAPcc 
+
+################ 11.1.24 #########################
+
+System Bootstrap, Version 4.14(9.1), SOFTWARE
+Copyright (c) 1986-1994 by cisco Systems
+2500 processor with 6144 Kbytes of main memory
+
+F3: 3832048+95972+196092 at 0x3000060
+
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco Internetwork Operating System Software 
+IOS (tm) 3000 Software (IGS-I-L), Version 11.1(24), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-1999 by cisco Systems, Inc.
+Compiled Mon 04-Jan-99 19:00 by richv
+Image text-base: 0x030206C0, data-base: 0x00001000
+
+
+%SYS-3-MGDTIMER: Parent is a leaf, set_exptime_internal, timer = 3977C
+-Process= "*Init*", ipl= 5
+-Traceback= 310B15A 310B3CC 310B77A 310B822 3124F18 31243D0 3020740 100057A 100B460
+
+@#@EmuSYSMaster: unhandled TRAPcc 
+
+################ 11.0.22a #########################
+
+System Bootstrap, Version 4.14(9.1), SOFTWARE
+Copyright (c) 1986-1994 by cisco Systems
+2500 processor with 6144 Kbytes of main memory
+
+F3: 3541056+86788+224504 at 0x3000060
+
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco Internetwork Operating System Software 
+IOS (tm) 3000 Software (IGS-I-L), Version 11.0(22a), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-2001 by cisco Systems, Inc.
+Compiled Wed 07-Mar-01 18:02 by pnicosia
+Image text-base: 0x0301E814, data-base: 0x00001000
+
+
+%SYS-3-BADRESID: Clock hardware returned bad residual 0
+%SYS-3-MGDTIMER: Parent is a leaf, set_exptime_internal, timer = 3EF04
+-Process= "*Init*", ipl= 5
+-Traceback= 30FACA6 30FAEF8 30FB23A 30FB2C6 31127B2 3111C9E 301E894 100057A 100B460
+
+@#@EmuSYSMaster: unhandled TRAPcc 
+
+################ 11.0.9 #########################
+
+System Bootstrap, Version 4.14(9.1), SOFTWARE
+Copyright (c) 1986-1994 by cisco Systems
+2500 processor with 6144 Kbytes of main memory
+
+F3: 3464108+85840+216056 at 0x3000060
+
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco Internetwork Operating System Software 
+IOS (tm) 3000 Software (IGS-I-L), Version 11.0(9), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-1996 by cisco Systems, Inc.
+Compiled Tue 11-Jun-96 01:10 by loreilly
+Image text-base: 0x0301E004, data-base: 0x00001000
+
+
+%SYS-3-MGDTIMER: Parent is a leaf, set_exptime_internal, timer = 3CA34
+-Process= "*Init*", ipl= 5
+-Traceback= 30F3AB6 30F3D02 30F402A 30F40B6 310A8EC 3109DD8 301E084 100057A 100B460
+
+@#@EmuSYSMaster: unhandled TRAPcc
+
+################ 11.0.9 #########################
+
+System Bootstrap, Version 4.14(9.1), SOFTWARE
+Copyright (c) 1986-1994 by cisco Systems
+2500 processor with 6144 Kbytes of main memory
+
+F3: 3072444+66260+202400 at 0x3000060
+
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco Internetwork Operating System Software 
+IOS (tm) 3000 Software (IGS-I-L), Version 10.3(9), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-1995 by cisco Systems, Inc.
+Compiled Tue 30-Jan-96 20:37 by vatran
+Image text-base: 0x0301B110, data-base: 0x00001000
+
+
+
+%Software-forced reload
+
+Queued messages:
+validblock_diagnose, code = 1
+
+current memory block, bp = 0x19D800, 
+memory pool type is Processor
+data check, ptr = 0x19D82
+
+next memory block, bp = 0x19D8F4, 
+memory pool type is Processo
+data check, ptr = 0x19D91
+
+previous memory block, bp = 0x19D7BC, 
+memory pool type is Processo
+data check, ptr = 0x19D7D
+%SYS-3-OVERRUN: Block overrun at 19D800 (redzone 00000000)
+-Traceback= 302A598 302B080 32087B2 320DED2 320C14C 303ABAE 301F618 303ABE0
+%SYS-6-MTRACE: malloc: addr,pc
+        0,32086FE    19D820,3203542    19D798,3203526    19D7DC,3208918 
+   19D798,320884C    19D888,3208FFE    19D84C,3208FEA    19D798,32037C0 
+%SYS-6-MTRACE: free: addr,pc
+   19D798,32089E2    19C984,32089BC    19D7D4,32024A6    19D810,320249C 
+   19D84C,32024A6    19D888,320249C    19D0C4,32024A6    19D798,320249C
+%SYS-6-BLKINFO: Corrupted redzone blk 19D800, words 106, alloc 3203542, InUse, dealloc 6F20496E, rfcnt 1
+
+@#@EmuSYSMaster: jump out of bound

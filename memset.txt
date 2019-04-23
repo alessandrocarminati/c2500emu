@@ -1,0 +1,71 @@
+;questa procedura dovrebbe impostare a 0 una zona di memoria che parte
+;dall' indirizzo arg_0 lunga arg_4 bytes
+
+030F0242 arg_0           =  8                     ; indirizzo di partenza
+030F0242 arg_4           =  $C                    ; lunghezza
+030F0242                 link    a6,#0            ; imposta l'ambiente locale di stack della procedura
+030F0246                 move.l  arg_4(a6),d0     ; carica lunghezza in d0
+030F024A                 movea.l arg_0(a6),a0     ; carica indirizzo in a0 
+030F024E                 beq.s   loc_30F025E
+030F0250 loc_30F0250:                            
+030F0250                 move.l  a0,d1            ; opero sull' indirizzo, per non sporcarlo lo copio in d1
+030F0252                 bftst   d1{30:2}         ; estrae 2 bit da d1 partendo dal bit 30.
+                                                  ; il bit 30 secondo la numerazione standard è uno dei più 
+                                                  ; significativo, ma se fosse questa l'interpretazione
+                                                  ; questa routine si starebbe chiedendo se l'indirizzo su
+                                                  ; cui operare è >= $40000000. Il che non ha senso.
+                                                  ; Interpretando la numerazione al contrario, questa operazione 
+                                                  ; potrebbe essere interpretata come valutare il resto di una 
+                                                  ; divisione per 4. Che è più ragionevole.
+030F0256                 beq.s   loc_30F025E      ; salta se il Bit Field, il resto di a0/4, è 0
+030F0258                 clr.b   (a0)+            ; Azzera il byte puntato da A0
+030F025A                 subq.l  #1,d0            ; decrementa un contatore inizializzato con il resto della 
+                                                  ; divisione tra l'indirizzo dell' operando e 4.
+030F025C                 bne.s   loc_30F0250      ; ripete finchè non sono finiti i byte da trasferire.
+030F025E loc_30F025E:                            
+030F025E                 move.l  d0,d1
+030F0260                 asr.l   #2,d1
+030F0262                 movea.l d1,a1
+030F0264                 bra.s   loc_30F028A
+030F0266 ; ---------------------------------------------------------------------------
+030F0266 loc_30F0266:                            
+030F0266                 clr.l   (a0)+            ; queste istruzioni provocano un errore di bus se 
+030F0268                 clr.l   (a0)+            ; a0 contiene un numero non divisibile per 4. 
+030F026A                 clr.l   (a0)+            ; questo potrebbe spiegare il perchè del comportamento
+030F026C                 clr.l   (a0)+            ; iniziale della procedura.
+030F026E                 clr.l   (a0)+
+030F0270                 clr.l   (a0)+
+030F0272                 clr.l   (a0)+
+030F0274                 clr.l   (a0)+
+030F0276                 clr.l   (a0)+
+030F0278                 clr.l   (a0)+
+030F027A                 clr.l   (a0)+
+030F027C                 clr.l   (a0)+
+030F027E                 clr.l   (a0)+
+030F0280                 clr.l   (a0)+
+030F0282                 clr.l   (a0)+
+030F0284                 clr.l   (a0)+
+030F0286                 subq.w  #8,a1
+030F0288                 subq.w  #8,a1
+030F028A loc_30F028A:                            
+030F028A                 moveq   #$10,d1
+030F028C                 cmp.l   a1,d1
+030F028E                 blt.s   loc_30F0266
+030F0290                 tst.l   a1
+030F0292                 beq.s   loc_30F029C
+030F0294 loc_30F0294:                            
+030F0294                 clr.l   (a0)+
+030F0296                 subq.w  #1,a1
+030F0298                 tst.l   a1
+030F029A                 bne.s   loc_30F0294
+030F029C loc_30F029C:                            
+030F029C                 moveq   #3,d1
+030F029E                 and.l   d1,d0
+030F02A0                 beq.s   loc_30F02A8
+030F02A2 loc_30F02A2:                            
+030F02A2                 clr.b   (a0)+
+030F02A4                 subq.l  #1,d0
+030F02A6                 bne.s   loc_30F02A2
+030F02A8 loc_30F02A8:                            
+030F02A8                 unlk    a6
+030F02AA                 rts

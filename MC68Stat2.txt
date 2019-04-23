@@ -1,0 +1,75 @@
+000003D6 cycles ago, last of 000035E6 of which 0000000A before a Bcc -> [       ] 0x001 rts
+000004F6 cycles ago, last of 0000340D of which 00000730 before a Bcc -> [CVZNX  ] 0x003 rte
+00016270 cycles ago, last of 0000000C of which 00000000 before a Bcc -> [       ] 0x006 oritosr
+010E676C cycles ago, last of 00000003 of which 00000000 before a Bcc -> [       ] 0x010 movec
+000003DC cycles ago, last of 000035E1 of which 00000000 before a Bcc -> [       ] 0x011 unlk
+00000098 cycles ago, last of 000035E9 of which 00000002 before a Bcc -> [       ] 0x013 linkw
+00000F14 cycles ago, last of 0000004F of which 00000002 before a Bcc -> [C ZN   ] 0x017 ext_b_to_l
+000162D8 cycles ago, last of 0000000C of which 00000000 before a Bcc -> [       ] 0x019 trap
+000160E0 cycles ago, last of 00000018 of which 00000000 before a Bcc -> [       ] 0x01A moveusp
+000051BC cycles ago, last of 00000005 of which 00000005 before a Bcc -> [  Z    ] 0x01B tst_w
+0000000E cycles ago, last of 00000331 of which 00000315 before a Bcc -> [C ZN   ] 0x01C tst_l
+00000502 cycles ago, last of 0000340A of which 0000340A before a Bcc -> [C ZN   ] 0x01D tst_b
+00014E9A cycles ago, last of 00000006 of which 00000000 before a Bcc -> [C  NX  ] 0x020 subi_l
+000006A0 cycles ago, last of 0000015F of which 0000004E before a Bcc -> [       ] 0x02A pea
+0000527C cycles ago, last of 00000005 of which 00000000 before a Bcc -> [  Z    ] 0x02B ori_w
+00016220 cycles ago, last of 0000000C of which 00000000 before a Bcc -> [   N   ] 0x02E not_w
+010E7A94 cycles ago, last of 00000001 of which 00000000 before a Bcc -> [  ZN   ] 0x030 not_b
+00000F12 cycles ago, last of 00000038 of which 00000002 before a Bcc -> [C  NX  ] 0x035 neg_l
+000006B6 cycles ago, last of 00000001 of which 00000000 before a Bcc -> [       ] 0x038 mulul
+0000050A cycles ago, last of 0000353C of which 00000001 before a Bcc -> [       ] 0x041 movem_l_to_regs
+00000078 cycles ago, last of 00003541 of which 00000001 before a Bcc -> [       ] 0x042 movem_l_to_mem
+0000054C cycles ago, last of 00003425 of which 00000000 before a Bcc -> [       ] 0x047 jsr
+0001614C cycles ago, last of 0000002B of which 00000003 before a Bcc -> [       ] 0x048 jmp
+00F54F28 cycles ago, last of 0000000E of which 00000007 before a Bcc -> [  Z    ] 0x04C divul
+0001606A cycles ago, last of 00000002 of which 00000002 before a Bcc -> [C  N   ] 0x04E cmpi_w
+0001793E cycles ago, last of 0001F0A7 of which 0001EFA1 before a Bcc -> [CVZN   ] 0x04F cmpi_l
+00000BB2 cycles ago, last of 00014C6A of which 00014C2D before a Bcc -> [CVZN   ] 0x050 cmpi_b
+00005520 cycles ago, last of 00000013 of which 00000000 before a Bcc -> [ VZN   ] 0x054 clr_w
+00000282 cycles ago, last of 00000360 of which 00000004 before a Bcc -> [C ZN   ] 0x055 clr_l
+0000078A cycles ago, last of 0002FE01 of which 00000000 before a Bcc -> [  Z    ] 0x056 clr_b
+00000538 cycles ago, last of 00003428 of which 00003428 before a Bcc -> [  Z    ] 0x05D btsti
+00000026 cycles ago, last of 0000000E of which 0000000E before a Bcc -> [  Z    ] 0x05F bftst
+00016222 cycles ago, last of 0000000C of which 00000000 before a Bcc -> [  Z    ] 0x063 bfextu
+00000000 cycles ago, last of 00000001 of which 00000000 before a Bcc -> [  Z    ] 0x067 bclri
+00005500 cycles ago, last of 00000011 of which 00000001 before a Bcc -> [   N   ] 0x069 andi_w
+0001607A cycles ago, last of 00000007 of which 00000003 before a Bcc -> [C ZN   ] 0x06A andi_l
+010E7AF0 cycles ago, last of 000002EF of which 000002EF before a Bcc -> [C ZNX  ] 0x06D addi_l
+00F53C5C cycles ago, last of 0000000F of which 00000007 before a Bcc -> [C  NX  ] 0x06E addi_b
+000003CC cycles ago, last of 000001B4 of which 00000000 before a Bcc -> [C Z X  ] 0x097 lsri_l
+000055FC cycles ago, last of 0000000E of which 00000000 before a Bcc -> [  Z X  ] 0x0AB asri_l
+00000406 cycles ago, last of 0000033A of which 00000000 before a Bcc -> [C   X  ] 0x0B1 asli_l
+0001794A cycles ago, last of 000E1C98 of which 00000000 before a Bcc -> [       ] 0x0BA dbcc
+000000A0 cycles ago, last of 000001C8 of which 00000000 before a Bcc -> [       ] 0x0BF bsr
+0000002C cycles ago, last of 000000C8 of which 00000001 before a Bcc -> [       ] 0x0C0 bra
+00005562 cycles ago, last of 00000067 of which 00000001 before a Bcc -> [C  NX  ] 0x0C1 subq_w
+000000B6 cycles ago, last of 00014CB4 of which 00000025 before a Bcc -> [C ZNX  ] 0x0C2 subq_l
+00000408 cycles ago, last of 0000027C of which 00000000 before a Bcc -> [C ZNX  ] 0x0C7 sub_l_ea_Dn
+000010A4 cycles ago, last of 0000006E of which 00000003 before a Bcc -> [       ] 0x0C8 sub_l_ea_An
+000054F6 cycles ago, last of 00000004 of which 00000000 before a Bcc -> [       ] 0x0CD or_w_Dn_ea
+000000B8 cycles ago, last of 000001C9 of which 00000000 before a Bcc -> [       ] 0x0D4 lea
+000000DC cycles ago, last of 0020FA72 of which 0020F658 before a Bcc -> [CVZN   ] 0x0DF cmp_l_ea_Dn
+00000032 cycles ago, last of 000E1EE3 of which 000E1ECE before a Bcc -> [C ZN   ] 0x0E0 cmp_l_ea_An
+000003C6 cycles ago, last of 0000002A of which 0000000D before a Bcc -> [  ZN   ] 0x0EA and_l_ea_Dn
+00000668 cycles ago, last of 00000206 of which 00000000 before a Bcc -> [    X  ] 0x0EE addq_w
+000003BE cycles ago, last of 00086E5C of which 00003413 before a Bcc -> [CVZNX  ] 0x0EF addq_l
+000000D6 cycles ago, last of 00000011 of which 00000009 before a Bcc -> [       ] 0x0F2 add_w_ea_An
+00000DB2 cycles ago, last of 001D198B of which 000E1ABF before a Bcc -> [CVZNX  ] 0x0F4 add_l_ea_Dn
+000006AC cycles ago, last of 00014C5A of which 00000000 before a Bcc -> [       ] 0x0F5 add_l_ea_An
+0000181A cycles ago, last of 0000001B of which 00000000 before a Bcc -> [       ] 0x0F6 add_l_Dn_ea
+00F547D4 cycles ago, last of 00000002 of which 00000000 before a Bcc -> [C      ] 0x0F7 add_b_ea_Dn
+00000F16 cycles ago, last of 00000037 of which 00000000 before a Bcc -> [       ] 0x0F9 scc
+000000E4 cycles ago, last of 00014F84 of which 00000002 before a Bcc -> [C ZN   ] 0x0FA moveq
+0000052A cycles ago, last of 00003461 of which 00000000 before a Bcc -> [C ZN   ] 0x0FB move_w
+00000004 cycles ago, last of 002BAA16 of which 0000020B before a Bcc -> [CVZN   ] 0x0FC move_l
+0000053C cycles ago, last of 0001B4B3 of which 00000000 before a Bcc -> [CVZN   ] 0x0FD move_b
+0000000C cycles ago, last of 0041158B of which 00000014 before a Bcc -> [       ] 0x101 bcc
+tracing
+03124266
+030E1A00
+030E5B26
+030E3324
+030E2F12
+030E3E16
+030E3568
+00000000
