@@ -8,15 +8,21 @@
 
 static uint8_t  *ram;
 static uint32_t  ram_size, ram_mask, ram_limit;
+static uint8_t  *iomem;
+static uint32_t  iomem_mask;
 static uint8_t  *rom;
 static uint32_t  rom_size;
 static io_region io[MAX_IO];
 static int       n_io;
 
-void bus_init(uint32_t size)
+void bus_init(uint32_t size, uint32_t iomem_size)
 {
     ram = calloc(1, size);
-    if (!ram) {
+    if (iomem_size) {
+        iomem = calloc(1, iomem_size);
+        iomem_mask = iomem_size - 1;
+    }
+    if (!ram || (iomem_size && !iomem)) {
         LOGE("bus", "out of memory allocating %u bytes of RAM", size);
         exit(1);
     }
@@ -28,7 +34,8 @@ void bus_init(uint32_t size)
 void bus_free(void)
 {
     free(ram);
-    ram = NULL;
+    free(iomem);
+    ram = iomem = NULL;
 }
 
 uint8_t *bus_ram(void)       { return ram; }
@@ -102,7 +109,7 @@ static void io_write16(io_region *r, uint32_t off, uint16_t v)
 
 /* ---- decode -------------------------------------------------------------- */
 
-enum region_kind { R_RAM, R_ROM, R_FLASH, R_IO, R_EMPTY_RW, R_EMPTY_RO, R_FAULT };
+enum region_kind { R_RAM, R_ROM, R_FLASH, R_IO, R_IOMEM, R_EMPTY_RO, R_FAULT };
 
 static enum region_kind classify(uint32_t a)
 {
@@ -113,7 +120,7 @@ static enum region_kind classify(uint32_t a)
     if (a < 0x02400000u) return R_IO;
     if (a < 0x03000000u) return R_FAULT;
     if (a < 0x04000000u) return R_FLASH;
-    if (a < 0x05000000u) return R_EMPTY_RW;
+    if (a < 0x05000000u) return iomem ? R_IOMEM : R_FAULT;
     return R_EMPTY_RO;
 }
 
@@ -123,6 +130,7 @@ static uint8_t mem_read8(enum region_kind k, uint32_t a)
     case R_RAM:   return ram[a & ram_mask];
     case R_ROM:   a -= ROM_BASE;   return a < rom_size ? rom[a] : 0;
     case R_FLASH: return flash_peek8(a - FLASH_BASE);
+    case R_IOMEM: return iomem[a & iomem_mask];
     default:      return 0;
     }
 }
@@ -202,12 +210,18 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
         f->addr = addr;
         return;
     case R_ROM:
-        LOGD("bus", "write%d %08x to ROM %08x ignored", size * 8, val, addr);
+        /* bus error: the ROM's 16 MB memory sizing relies on it, otherwise
+         * its probe walks on into NVRAM (the original ignored the write) */
+        f->faulted = true;
+        f->addr = addr;
         return;
     case R_FLASH:
         flash_write(addr - FLASH_BASE, size, val);
         return;
-    case R_EMPTY_RW:
+    case R_IOMEM:
+        for (int i = 0; i < size; i++)
+            iomem[(addr + (uint32_t)i) & iomem_mask] = (uint8_t)(val >> (8 * (size - 1 - i)));
+        return;
     case R_EMPTY_RO:
         return;
     case R_IO: {

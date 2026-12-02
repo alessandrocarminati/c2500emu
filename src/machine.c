@@ -57,7 +57,10 @@ int machine_init(const machine_config *c)
         LOGE("machine", "RAM size must be 4, 8 or 16 MB");
         return -1;
     }
-    bus_init(MB(cfg.ram_mb));
+    /* With a full 16 MB the ROM looks for separate 2 MB I/O memory at
+     * 0x04000000 (the 2500's 18 MB maximum); smaller sizes carve I/O memory
+     * out of main memory, and the ROM expects a bus error there. */
+    bus_init(MB(cfg.ram_mb), cfg.ram_mb == 16 ? MB(2) : 0);
 
     rom = load_file(cfg.rom_path, &rom_size, MB(16));
     if (!rom) {

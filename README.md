@@ -32,8 +32,9 @@ NVRAM changes are not written back unless `--save-nvram` is given.
   12.1(18) all boot to "Press RETURN to get started!" with 8 MB RAM.
   11.0(22a) prints `%SYS-3-BADRESID` once, a startup race in that image
   (see docs/hardware.md).
-- 16 MB RAM does not boot: the ROM tests "I/O memory" at `0x04000000`,
-  which is not modelled.
+- RAM: `-m 4`, `8` (default) or `16` MB; with 16 MB the board also has the
+  separate 2 MB I/O memory (18 MB total, "16384K/2048K"). 12.x images do not
+  boot in 4 MB.
 - Ethernet (LANCE) is a register stub; serial interfaces are not emulated.
 - Flash is four bit-reversed Intel 28F016SA chips; IOS identifies them and
   reports "8192K bytes of processor board System flash (Read ONLY)".

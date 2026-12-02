@@ -4,13 +4,14 @@
  *   0x00000000-0x00FFFFFF  DRAM, aliased modulo the installed size; accesses
  *                          at or above the size programmed in system control
  *                          register 1 bus-error
- *   0x01000000-0x01FFFFFF  boot ROM (read-only)
+ *   0x01000000-0x01FFFFFF  boot ROM (writes bus-error)
  *   0x02000000-0x02007FFF  NVRAM (32 KB)
  *   0x02008000-0x0200FFFF  bus error
  *   0x02010000-0x023FFFFF  on-board I/O (registered regions), rest reads 0
  *   0x02400000-0x02FFFFFF  bus error
  *   0x03000000-0x03FFFFFF  system flash (dev/flash.c)
- *   0x04000000-0x04FFFFFF  empty, reads 0
+ *   0x04000000-0x04FFFFFF  2 MB on-board I/O memory (aliased) when 16 MB of
+ *                          DRAM is installed, otherwise bus error
  *   0x05000000-0xFFFFFFFF  empty, reads 0, writes ignored
  */
 #ifndef C2500_BUS_H
@@ -44,7 +45,7 @@ typedef struct bus_fault {
     uint32_t addr;
 } bus_fault;
 
-void bus_init(uint32_t ram_size);
+void bus_init(uint32_t ram_size, uint32_t iomem_size);   /* iomem_size 0 = none */
 void bus_free(void);
 
 uint8_t *bus_ram(void);

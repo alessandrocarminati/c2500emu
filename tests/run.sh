@@ -38,6 +38,7 @@ run() {
 
 run rom-banner   50000000   "System Bootstrap, Version 4.14(9.1)"
 run rom-memsize  100000000  "2500 processor with 6144 Kbytes of main memory" -c "$COOKIE" -n "$NVRAM"
+run rom-16mb     100000000  "2500 processor with 16384 Kbytes of main memory" -m 16 -c "$COOKIE" -n "$NVRAM"
 run rxboot-prompt 3000000000 "Press RETURN to get started!" -c "$COOKIE" -n "$NVRAM"
 run ios-flash-id 2000000000 "8192K bytes of processor board System flash (Read ONLY)" \
     -c "$COOKIE" -n "$NVRAM" -f IOS/ios10.3.9.bin

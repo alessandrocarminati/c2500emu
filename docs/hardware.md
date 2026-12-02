@@ -29,13 +29,13 @@ sets it later. *(legacy; observed: the ROM boots this way)*
 | Range | Device | Notes |
 |---|---|---|
 | `00000000-00FFFFFF` | DRAM | Aliased modulo the installed size (4/8/16 MB). At or above the window programmed in system control reg 1, accesses bus-error: that is how the ROM sizes memory. *(legacy: write aliasing only; C port: reads alias too)* |
-| `01000000-01FFFFFF` | Boot ROM | Read-only; writes ignored. Reads beyond the image return 0. |
+| `01000000-01FFFFFF` | Boot ROM | Read-only; **writes bus-error**. Reads beyond the image return 0. *(observed: with 16 MB the ROM's sizing probe walks on in 16 MB steps, and only a fault at `010002b4` stops it before it writes into NVRAM. The original ignored ROM writes.)* |
 | `02000000-02007FFF` | NVRAM, 32 KB | Configuration register at offset 2 (the GUI showed "confreg" from `0x02000002`). |
 | `02008000-0200FFFF` | — | Bus error. *(observed: the ROM probes `02008000` and expects a fault)* |
 | `02010000-023FFFFF` | On-board I/O | Registered devices below; other addresses read 0, writes ignored. |
 | `02400000-02FFFFFF` | — | Bus error. |
 | `03000000-03FFFFFF` | System flash | One bank of four flash chips, see below. Holds the IOS image (starts with the `0xBAD00B1E` flash file header). Past the bank reads 0xFF. The original treated it as plain RAM, so IOS's chip probes overwrote the image. |
-| `04000000-04FFFFFF` | — | Reads 0, writes ignored. |
+| `04000000-04FFFFFF` | On-board I/O memory | 2 MB (aliased), present only when 16 MB of DRAM is installed; otherwise bus error. *(observed, ROM code at `01007f94`: with less than 16 MB the ROM carves 1–2 MB of I/O memory out of main memory. With 16 MB it installs a bus-error handler and tests `04000000`. If that faults, it falls back to carving 2 MB from main memory; if not, it uses it as separate I/O memory. Result: "16384K/2048K", the 2500's 18 MB maximum.)* |
 | `05000000-FFFFFFFF` | — | Reads 0, writes ignored. |
 
 Access widths: the C port builds 32-bit device accesses from two 16-bit ones.
