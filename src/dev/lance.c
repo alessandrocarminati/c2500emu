@@ -12,6 +12,7 @@
  */
 #include <string.h>
 #include "lance.h"
+#include "../state.h"
 
 struct lance {
     uint16_t csr[4];
@@ -73,3 +74,15 @@ static const io_region regions[2] = {
 void lance_reset(void) { memset(units, 0, sizeof units); }
 void lance_init(void)  { lance_reset(); }
 const io_region *lance_region(int unit) { return &regions[unit]; }
+
+void lance_state(state *s)
+{
+    state_field(s, "lance", units, sizeof units);
+}
+
+void lance_info(FILE *fp)
+{
+    for (int i = 0; i < 2; i++)
+        fprintf(fp, "lance%d: RAP=%u CSR0=%04x CSR1=%04x CSR2=%04x CSR3=%04x (stub)\n", i,
+                units[i].rap, units[i].csr[0], units[i].csr[1], units[i].csr[2], units[i].csr[3]);
+}

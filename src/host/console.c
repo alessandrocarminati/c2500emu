@@ -29,7 +29,8 @@
 #define OPT_SGA  3
 
 static struct termios saved_tio;
-static bool raw;
+static bool raw, raw_wanted;
+static bool stdin_guest = true;
 static bool stdin_eof;
 static bool escape_pending;
 
@@ -164,7 +165,7 @@ static void stdio_init(void)
         cfmakeraw(&t);
         t.c_oflag |= OPOST | ONLCR;   /* keep our own diagnostics readable */
         if (tcsetattr(STDIN_FILENO, TCSANOW, &t) == 0) {
-            raw = true;
+            raw = raw_wanted = true;
             atexit(restore_tty);
         }
     }
@@ -176,7 +177,7 @@ static enum console_event stdio_poll(void)
     struct pollfd p = { .fd = STDIN_FILENO, .events = POLLIN };
     uint8_t buf[256];
 
-    if (stdin_eof || in_free() < sizeof buf)
+    if (stdin_eof || !stdin_guest || in_free() < sizeof buf)
         return CONS_NONE;
     if (poll(&p, 1, 0) <= 0 || !(p.revents & (POLLIN | POLLHUP)))
         return CONS_NONE;
@@ -195,6 +196,7 @@ static enum console_event stdio_poll(void)
             case 'q': case 'Q': ev = CONS_QUIT; break;
             case 'b': case 'B': ev = CONS_BREAK; break;
             case 'r': case 'R': ev = CONS_REGS; break;
+            case 'd': case 'D': ev = CONS_MONITOR; break;
             case ESCAPE_CHAR:   in_push(c); break;
             default: break;
             }
@@ -204,7 +206,8 @@ static enum console_event stdio_poll(void)
             escape_pending = true;
             continue;
         }
-        in_push(c);
+        if (listen_fd < 0)
+            in_push(c);   /* with telnet, terminal keys are not guest input */
     }
     return ev;
 }
@@ -329,17 +332,39 @@ static enum console_event telnet_poll(void)
 
 int console_init(int telnet_port, bool wait)
 {
-    if (telnet_port)
-        return telnet_init(telnet_port, wait);
-    stdio_init();
+    if (telnet_port && telnet_init(telnet_port, wait) != 0)
+        return -1;
+    stdio_init();   /* also with telnet: the terminal takes the Ctrl-] keys */
     return 0;
 }
 
 enum console_event console_poll(void)
 {
     console_flush();
-    return listen_fd >= 0 ? telnet_poll() : stdio_poll();
+    enum console_event ev = stdio_poll();
+    if (ev == CONS_NONE && listen_fd >= 0)
+        ev = telnet_poll();
+    return ev;
 }
+
+void console_suspend(void)
+{
+    console_flush();
+    restore_tty();
+}
+
+void console_resume(void)
+{
+    struct termios t;
+    if (raw_wanted && !raw && tcgetattr(STDIN_FILENO, &t) == 0) {
+        cfmakeraw(&t);
+        t.c_oflag |= OPOST | ONLCR;
+        if (tcsetattr(STDIN_FILENO, TCSANOW, &t) == 0)
+            raw = true;
+    }
+}
+
+void console_stdin_is_guest(bool on) { stdin_guest = on; }
 
 void console_shutdown(void)
 {

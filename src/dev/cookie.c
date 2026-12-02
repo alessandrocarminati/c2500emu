@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "cookie.h"
+#include "../state.h"
 
 static struct {
     uint16_t stored[16];   /* EEPROM */
@@ -158,3 +159,8 @@ int cookie_load(const char *path)
 }
 
 const io_region *cookie_region(void) { return &region; }
+
+void cookie_state(state *s)
+{
+    state_field(s, "cookie", &c, sizeof c);
+}

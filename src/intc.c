@@ -1,5 +1,7 @@
 /* Interrupt routing, see intc.h. */
+#include <stdio.h>
 #include "intc.h"
+#include "state.h"
 #include "cpu/musashi/m68k.h"
 
 static uint32_t lines[8];     /* asserted level sources, bit per irq_source */
@@ -52,4 +54,19 @@ int c2500_int_ack(int level)
         update_cpu();
     }
     return M68K_INT_ACK_AUTOVECTOR;
+}
+
+void intc_state(state *s)
+{
+    state_field(s, "intc_lines", lines, sizeof lines);
+    state_field(s, "intc_pulses", pulses, sizeof pulses);
+}
+
+void intc_info(FILE *fp)
+{
+    fprintf(fp, "intc: requested level %d;", intc_level());
+    for (int l = 7; l > 0; l--)
+        if (lines[l] || pulses[l])
+            fprintf(fp, " L%d lines=%x pulses=%u", l, lines[l], pulses[l]);
+    fprintf(fp, "\n");
 }

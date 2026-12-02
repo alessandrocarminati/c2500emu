@@ -5,6 +5,7 @@
 #include <signal.h>
 #include <time.h>
 #include "machine.h"
+#include "state.h"
 #include "bus.h"
 #include "cpu.h"
 #include "intc.h"
@@ -39,10 +40,16 @@ static double elapsed_host(void)
     return (double)(now.tv_sec - t_start.tv_sec) + (now.tv_nsec - t_start.tv_nsec) / 1e9;
 }
 
+static uint64_t pace_cycles;   /* pacing baseline, reset on every machine_run() */
+static double   pace_host;
+static char     stop_detail[256];
+
+const char *machine_stop_detail(void) { return stop_detail; }
+
 /* Sleep while emulated time is ahead of the wall clock. */
 static void pace(void)
 {
-    double ahead = (double)total_cycles / CPU_HZ - elapsed_host();
+    double ahead = (double)(total_cycles - pace_cycles) / CPU_HZ - (elapsed_host() - pace_host);
     if (ahead > 0.002) {
         struct timespec ts = { .tv_sec = (time_t)ahead,
                                .tv_nsec = (long)((ahead - (double)(time_t)ahead) * 1e9) };
@@ -140,6 +147,7 @@ int machine_init(const machine_config *c)
         console_set_watch(cfg.until);
 
     machine_reset();
+    clock_gettime(CLOCK_MONOTONIC, &t_start);
     return 0;
 }
 
@@ -150,69 +158,96 @@ uint64_t machine_cycles(void)
 
 static const char *eol(void) { return console_is_raw() ? "\r\n" : "\n"; }
 
-enum stop_reason machine_run(void)
+#define RUNNING ((enum stop_reason)-1)
+
+/* Run the CPU for up to `cycles`, then bring the devices up to date. */
+static enum stop_reason run_slice(int cycles, bool poll_host)
 {
-    unsigned slices = 0;
-    clock_gettime(CLOCK_MONOTONIC, &t_start);
+    static unsigned slices;
+    int done = cpu_run(cycles);
+    total_cycles += (uint64_t)done;
 
-    for (;;) {
-        int done = cpu_run(SLICE_CYCLES);
-        total_cycles += (uint64_t)done;
+    uint32_t pc;
+    if (cpu_breakpoint_hit(&pc)) {
+        snprintf(stop_detail, sizeof stop_detail, "breakpoint at %08x", pc);
+        return STOP_BREAKPOINT;
+    }
 
-        uint32_t pc;
-        if (cpu_breakpoint_hit(&pc)) {
-            console_flush();
-            LOGI("machine", "breakpoint at %08x", pc);
-            return STOP_BREAKPOINT;
-        }
-        if (cpu_halted()) {
-            console_flush();
-            LOGE("machine", "CPU halted (double bus fault)");
-            return STOP_HALTED;
-        }
+    if (timer_advance())
+        machine_reset();
+    duart_advance((uint64_t)done);
+    lance_step();
 
-        if (timer_advance())
-            machine_reset();
-        duart_advance((uint64_t)done);
-        lance_step();
-
-        if (quit_requested) {
-            console_flush();
+    if (cpu_watch_hit(stop_detail, sizeof stop_detail))
+        return STOP_WATCHPOINT;
+    if (cpu_halted()) {
+        snprintf(stop_detail, sizeof stop_detail, "CPU halted (double bus fault)");
+        return STOP_HALTED;
+    }
+    if (quit_requested)
+        return STOP_QUIT;
+    if (poll_host && ++slices % POLL_SLICES == 0) {
+        if (cfg.realtime)
+            pace();
+        switch (console_poll()) {
+        case CONS_QUIT:
             return STOP_QUIT;
-        }
-        if (++slices % POLL_SLICES == 0) {
-            if (cfg.realtime)
-                pace();
-            switch (console_poll()) {
-            case CONS_QUIT:
-                return STOP_QUIT;
-            case CONS_BREAK:
-                duart_send_break();
-                break;
-            case CONS_REGS:
-                console_flush();
-                fputs(eol(), stderr);
-                cpu_dump_regs(stderr, eol());
-                break;
-            default:
-                break;
-            }
-        }
-        if (console_watch_matched()) {
+        case CONS_MONITOR:
+            snprintf(stop_detail, sizeof stop_detail, "interrupted by user");
+            return STOP_MONITOR;
+        case CONS_BREAK:
+            duart_send_break();
+            break;
+        case CONS_REGS:
             console_flush();
-            return STOP_UNTIL;
-        }
-        if (cfg.max_cycles && total_cycles >= cfg.max_cycles) {
-            console_flush();
-            return STOP_MAX_CYCLES;
+            fputs(eol(), stderr);
+            cpu_dump_regs(stderr, eol());
+            break;
+        default:
+            break;
         }
     }
+    if (console_watch_matched())
+        return STOP_UNTIL;
+    if (cfg.max_cycles && total_cycles >= cfg.max_cycles)
+        return STOP_MAX_CYCLES;
+    return RUNNING;
 }
+
+enum stop_reason machine_run(void)
+{
+    enum stop_reason why;
+
+    stop_detail[0] = 0;
+    pace_cycles = total_cycles;
+    pace_host = elapsed_host();
+    while ((why = run_slice(SLICE_CYCLES, true)) == RUNNING)
+        ;
+    console_flush();
+    if (why == STOP_HALTED)
+        LOGE("machine", "%s", stop_detail);
+    return why;
+}
+
+enum stop_reason machine_step(void)
+{
+    enum stop_reason why;
+
+    stop_detail[0] = 0;
+    cpu_bp_enable(false);
+    why = run_slice(1, false);
+    cpu_bp_enable(true);
+    console_flush();
+    return why;
+}
+
+uint64_t machine_total_cycles(void) { return total_cycles; }
 
 void machine_report(enum stop_reason why)
 {
     static const char *reasons[] = {
-        "quit", "cycle limit reached", "watched output seen", "breakpoint", "CPU halted"
+        "quit", "cycle limit reached", "watched output seen", "breakpoint", "CPU halted",
+        "watchpoint", "monitor"
     };
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -220,7 +255,8 @@ void machine_report(enum stop_reason why)
     double emu = (double)total_cycles / CPU_HZ;
     uint64_t insn = cpu_instructions();
 
-    fprintf(stderr, "%s--- stopped: %s%s", eol(), reasons[why], eol());
+    fprintf(stderr, "%s--- stopped: %s%s%s%s", eol(), reasons[why], stop_detail[0] ? ": " : "",
+            stop_detail, eol());
     fprintf(stderr, "cycles %llu (%.3f s emulated), instructions %llu, bus errors %llu%s",
             (unsigned long long)total_cycles, emu, (unsigned long long)insn,
             (unsigned long long)cpu_bus_errors(), eol());
@@ -249,4 +285,9 @@ void machine_shutdown(void)
     free(rom);
     flash_free();
     bus_free();
+}
+
+void machine_state(state *s)
+{
+    state_field(s, "cycles", &total_cycles, sizeof total_cycles);
 }

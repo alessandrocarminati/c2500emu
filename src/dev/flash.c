@@ -30,6 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "flash.h"
+#include "../state.h"
 #include "cpu/musashi/m68k.h"
 
 #define LANES       4
@@ -220,4 +221,19 @@ void flash_write(uint32_t off, int size, uint32_t val)
 uint8_t flash_peek8(uint32_t off)
 {
     return off < bank_size ? mem[off] : 0xff;
+}
+
+void flash_state(state *s)
+{
+    state_field(s, "flash", mem, bank_size);
+    state_field(s, "flash_chips", chips, sizeof chips);
+}
+
+void flash_info(FILE *fp)
+{
+    static const char *modes[] = { "array", "id", "status", "erase-setup", "program-setup" };
+    fprintf(fp, "flash: %u MB bank,", bank_size >> 20);
+    for (int i = 0; i < LANES; i++)
+        fprintf(fp, " chip%d=%s/%02x", i, modes[chips[i].mode], chips[i].status);
+    fprintf(fp, "%s\n", dirty ? " (modified)" : "");
 }

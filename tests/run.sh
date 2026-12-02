@@ -50,5 +50,30 @@ if [ -z "$QUICK" ]; then
         -c "$COOKIE" -n "$NVRAM" -f IOS/ios10.3.9.bin
 fi
 
+# monitor: breakpoint, watchpoint and snapshot round trip
+check() {
+    name=$1 expect=$2
+    shift 2
+    if printf '%s\n' "$out" | grep -q -- "$expect"; then
+        echo "PASS $name"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $name: no '$expect' in:"
+        printf '%s\n' "$out" | tail -10 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+}
+if [ -e "$ROM" ] && [ -e "$COOKIE" ]; then
+    snap=$(mktemp)
+    out=$(printf 'b 10089ee\nc\nw 2110000:2 w\nd 1\nc\nsave %s\nq\n' "$snap" |
+          $EMU -q -d -r "$ROM" -c "$COOKIE" -n "$NVRAM" 2>&1)
+    check monitor-break "breakpoint at 010089ee"
+    check monitor-watch "watchpoint 1: write16 02110000 <- 000c at pc 010089ee"
+    out=$($EMU -q -r "$ROM" -c "$COOKIE" -n "$NVRAM" --load-state "$snap" \
+          --until "2500 processor with 6144 Kbytes" --max-cycles 200000000 </dev/null 2>&1)
+    check snapshot-resume "2500 processor with 6144 Kbytes"
+    rm -f "$snap"
+fi
+
 echo "passed $pass, failed $fail, skipped $skip"
 [ $fail -eq 0 ]

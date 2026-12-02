@@ -20,6 +20,7 @@
 #include "sysctl.h"
 #include "../cpu.h"
 #include "../intc.h"
+#include "../state.h"
 
 static uint16_t regs[6];
 static uint16_t interfaces_int;
@@ -96,3 +97,15 @@ static const io_region region = {
 
 void sysctl_init(void) { interfaces_int = 0; sysctl_reset(); }
 const io_region *sysctl_region(void) { return &region; }
+
+void sysctl_state(state *s)
+{
+    state_field(s, "sysctl_regs", regs, sizeof regs);
+    state_field(s, "sysctl_ifint", &interfaces_int, sizeof interfaces_int);
+}
+
+void sysctl_info(FILE *fp)
+{
+    fprintf(fp, "sysctl: reg0=%04x reg1=%04x reg2=%04x reg3=%04x reg4=%04x reg5=%04x\n",
+            regs[0], regs[1], regs[2], regs[3], regs[4], regs[5]);
+}

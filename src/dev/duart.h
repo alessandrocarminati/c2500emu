@@ -2,6 +2,7 @@
 #ifndef C2500_DUART_H
 #define C2500_DUART_H
 
+#include <stdio.h>
 #include "../bus.h"
 
 void duart_init(uint32_t cpu_hz);
@@ -10,5 +11,6 @@ void duart_reset(void);
 void duart_advance(uint64_t cycles);
 void duart_send_break(void);   /* break condition on the console line */
 const io_region *duart_region(void);
+void duart_info(FILE *fp);
 
 #endif

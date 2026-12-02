@@ -24,9 +24,28 @@ quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 with Ctrl-C. `--realtime` keeps emulated time in step with the wall clock;
 otherwise the emulator runs as fast as it can (about 15x real time).
 
-Debugging helpers: `--break ADDR`, `--watch ADDR[:LEN]` (log accesses with
-the PC), `--trace FILE`, and `--disasm`/`--dump` (after a run stops, e.g. at a
-breakpoint). Run `./c2500emu --help`
+## Debugging
+
+`Ctrl-] d` (or `--debug` at start-up, or hitting a breakpoint/watchpoint on a
+terminal) enters a gdb-like monitor:
+
+    (c2500) b 30f4f6c           breakpoint
+    (c2500) w 7c58:24 w         stop on writes to a range (add "log" to only log)
+    (c2500) c / s [N] / n       continue, step, step over BSR/JSR
+    (c2500) r / set d0 1        registers
+    (c2500) x a6+8 32 / dis     memory dump, disassembly (register expressions)
+    (c2500) bt / hist           A6 frame backtrace, last executed instructions
+    (c2500) info                device state (interrupts, timer, DUART, flash...)
+    (c2500) save f / load f     whole-machine snapshot (also --load-state f)
+
+`help` lists everything; an empty line repeats step/next/x/dis. Memory views
+never touch device registers (they read as `ff`).
+
+Non-interactive helpers: `--break ADDR` (stop and report), `--watch
+ADDR[:LEN]` (log accesses with the PC), `--trace FILE`, and `--disasm` /
+`--dump` (printed after the run stops, e.g. at a breakpoint). With `--debug`
+and stdin not a terminal, monitor commands are read from stdin, which makes
+debugging sessions scriptable. Run `./c2500emu --help`
 for all options (cycle limits, `--until` for scripting, breakpoints,
 instruction trace).
 

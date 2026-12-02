@@ -3,6 +3,7 @@
 #include <string.h>
 #include "bus.h"
 #include "dev/flash.h"
+#include "state.h"
 
 #define MAX_IO 16
 
@@ -256,4 +257,11 @@ uint8_t bus_peek8(uint32_t addr)
     if (k == R_FAULT)
         return addr < 0x01000000u ? ram[addr & ram_mask] : 0xff;
     return mem_read8(k, addr);
+}
+
+void bus_state(state *s)
+{
+    state_field(s, "ram", ram, ram_size);
+    state_field(s, "ram_limit", &ram_limit, sizeof ram_limit);
+    state_field(s, "iomem", iomem, iomem ? iomem_mask + 1 : 0);
 }

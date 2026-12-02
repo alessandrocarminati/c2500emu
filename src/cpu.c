@@ -2,11 +2,14 @@
  * Musashi <-> board glue: memory callbacks, bus errors, instruction hook.
  */
 #include <string.h>
+#include <strings.h>
 #include "cpu.h"
 #include "bus.h"
 #include "machine.h"
 #include "dev/sysctl.h"
 #include "cpu/musashi/m68k.h"
+#include "state.h"
+#include <stdlib.h>
 
 #define CPU_TYPE M68K_CPU_TYPE_68EC030
 #define MAX_BP   64
@@ -19,25 +22,51 @@ static uint64_t n_insn, n_berr;
 static FILE    *trace_fp;
 static uint64_t trace_start;
 
-static struct { uint32_t lo, hi; } watch[8];
-static int      n_watch;
+#define MAX_WATCH 16
+#define HISTORY   64
+
+static struct watch {
+    bool     used;
+    uint32_t lo, hi;
+    unsigned flags;
+} watch[MAX_WATCH];
+static int      n_watch;          /* slots in use */
+static bool     watch_stop;
+static char     watch_desc[192];
 
 static void watch_check(uint32_t a, int size, bool write, uint32_t v)
 {
-    for (int i = 0; i < n_watch; i++) {
-        if (a < watch[i].hi && a + (uint32_t)size > watch[i].lo) {
-            LOGI("watch", "%s%d %08x %s %0*x at pc %08x", write ? "write" : "read", size * 8, a,
-                 write ? "<-" : "->", size * 2, v, m68k_get_reg(NULL, M68K_REG_PPC));
+    for (int i = 0; i < MAX_WATCH; i++) {
+        struct watch *w = &watch[i];
+        if (!w->used || !(w->flags & (write ? WATCH_W : WATCH_R)))
+            continue;
+        if (a < w->hi && a + (uint32_t)size > w->lo) {
+            char msg[128];
+            snprintf(msg, sizeof msg, "%s%d %08x %s %0*x at pc %08x", write ? "write" : "read",
+                     size * 8, a, write ? "<-" : "->", size * 2, v, m68k_get_reg(NULL, M68K_REG_PPC));
+            if (w->flags & WATCH_STOP) {
+                if (!watch_stop) {
+                    snprintf(watch_desc, sizeof watch_desc, "watchpoint %d: %s", i + 1, msg);
+                    watch_stop = true;
+                    m68k_end_timeslice();   /* stop once this instruction completes */
+                }
+            } else {
+                LOGI("watch", "%s", msg);
+            }
             return;
         }
     }
 }
 
-static uint32_t bp[MAX_BP];
-static int      n_bp;
+static struct { bool used; uint32_t pc; } bp[MAX_BP];
+static int      n_bp;             /* slots in use */
+static bool     bp_enabled = true;
 static bool     bp_hit;
 static uint32_t bp_pc;
 static bool     bp_skip_once;   /* resume past the breakpoint we stopped on */
+
+static uint32_t history[HISTORY];
+static unsigned hist_pos;
 
 /* ---- bus errors ----------------------------------------------------------- */
 
@@ -220,15 +249,14 @@ unsigned int m68k_read_disassembler_32(unsigned int a)
 
 void c2500_instr_hook(unsigned int pc)
 {
-    if (n_bp) {
+    if (n_bp && bp_enabled) {
         if (bp_skip_once) {
             bp_skip_once = false;
         } else {
-            for (int i = 0; i < n_bp; i++) {
-                if (bp[i] == pc) {
+            for (int i = 0; i < MAX_BP; i++) {
+                if (bp[i].used && bp[i].pc == pc) {
                     bp_hit = true;
                     bp_pc = pc;
-                    bp_skip_once = true;
                     m68k_stop_before_next();
                     return;
                 }
@@ -237,6 +265,7 @@ void c2500_instr_hook(unsigned int pc)
     }
 
     n_insn++;
+    history[hist_pos++ % HISTORY] = pc;
     if (trace_fp && n_insn >= trace_start) {
         char buf[128];
         m68k_disassemble(buf, pc, CPU_TYPE);
@@ -293,19 +322,152 @@ int cpu_slice_cycles(void)
 
 void cpu_set_trace(FILE *fp, uint64_t start) { trace_fp = fp; trace_start = start; }
 
-void cpu_add_breakpoint(uint32_t pc)
+int cpu_bp_add(uint32_t pc)
 {
-    if (n_bp < MAX_BP)
-        bp[n_bp++] = pc;
+    for (int i = 0; i < MAX_BP; i++) {
+        if (bp[i].used && bp[i].pc == pc)
+            return i + 1;
+    }
+    for (int i = 0; i < MAX_BP; i++) {
+        if (!bp[i].used) {
+            bp[i].used = true;
+            bp[i].pc = pc;
+            n_bp++;
+            return i + 1;
+        }
+    }
+    return -1;
 }
 
-void cpu_add_watch(uint32_t addr, uint32_t len)
+bool cpu_bp_del(int id)
 {
-    if (n_watch < 8) {
-        watch[n_watch].lo = addr;
-        watch[n_watch].hi = addr + (len ? len : 1);
-        n_watch++;
+    if (id < 1 || id > MAX_BP || !bp[id - 1].used)
+        return false;
+    bp[id - 1].used = false;
+    n_bp--;
+    return true;
+}
+
+void cpu_bp_list(FILE *fp)
+{
+    if (!n_bp)
+        fprintf(fp, "no breakpoints\n");
+    for (int i = 0; i < MAX_BP; i++)
+        if (bp[i].used)
+            fprintf(fp, "%2d  %08x\n", i + 1, bp[i].pc);
+}
+
+void cpu_bp_enable(bool on) { bp_enabled = on; }
+
+int cpu_bp_find(uint32_t pc)
+{
+    for (int i = 0; i < MAX_BP; i++)
+        if (bp[i].used && bp[i].pc == pc)
+            return i + 1;
+    return 0;
+}
+
+void cpu_bp_resume(void)
+{
+    bp_skip_once = cpu_bp_find(m68k_get_reg(NULL, M68K_REG_PC)) != 0;
+}
+
+void cpu_add_breakpoint(uint32_t pc) { cpu_bp_add(pc); }
+
+int cpu_watch_add(uint32_t addr, uint32_t len, unsigned flags)
+{
+    for (int i = 0; i < MAX_WATCH; i++) {
+        if (!watch[i].used) {
+            watch[i].used = true;
+            watch[i].lo = addr;
+            watch[i].hi = addr + (len ? len : 1);
+            watch[i].flags = flags;
+            n_watch++;
+            return i + 1;
+        }
     }
+    return -1;
+}
+
+bool cpu_watch_del(int id)
+{
+    if (id < 1 || id > MAX_WATCH || !watch[id - 1].used)
+        return false;
+    watch[id - 1].used = false;
+    n_watch--;
+    return true;
+}
+
+void cpu_watch_list(FILE *fp)
+{
+    if (!n_watch)
+        fprintf(fp, "no watchpoints\n");
+    for (int i = 0; i < MAX_WATCH; i++) {
+        struct watch *w = &watch[i];
+        if (w->used)
+            fprintf(fp, "%2d  %08x-%08x  %s%s  %s\n", i + 1, w->lo, w->hi - 1,
+                    w->flags & WATCH_R ? "r" : "", w->flags & WATCH_W ? "w" : "",
+                    w->flags & WATCH_STOP ? "stop" : "log");
+    }
+}
+
+void cpu_add_watch(uint32_t addr, uint32_t len) { cpu_watch_add(addr, len, WATCH_R | WATCH_W); }
+
+bool cpu_watch_hit(char *desc, size_t len)
+{
+    if (!watch_stop)
+        return false;
+    watch_stop = false;
+    if (desc)
+        snprintf(desc, len, "%s", watch_desc);
+    return true;
+}
+
+int cpu_history(uint32_t *out, int max)
+{
+    int n = hist_pos < HISTORY ? (int)hist_pos : HISTORY;
+    if (n > max)
+        n = max;
+    for (int i = 0; i < n; i++)
+        out[i] = history[(hist_pos - (unsigned)n + (unsigned)i) % HISTORY];
+    return n;
+}
+
+static const struct { const char *name; m68k_register_t reg; } reg_names[] = {
+    { "d0", M68K_REG_D0 }, { "d1", M68K_REG_D1 }, { "d2", M68K_REG_D2 }, { "d3", M68K_REG_D3 },
+    { "d4", M68K_REG_D4 }, { "d5", M68K_REG_D5 }, { "d6", M68K_REG_D6 }, { "d7", M68K_REG_D7 },
+    { "a0", M68K_REG_A0 }, { "a1", M68K_REG_A1 }, { "a2", M68K_REG_A2 }, { "a3", M68K_REG_A3 },
+    { "a4", M68K_REG_A4 }, { "a5", M68K_REG_A5 }, { "a6", M68K_REG_A6 }, { "a7", M68K_REG_A7 },
+    { "sp", M68K_REG_A7 }, { "pc", M68K_REG_PC }, { "sr", M68K_REG_SR }, { "usp", M68K_REG_USP },
+    { "isp", M68K_REG_ISP }, { "msp", M68K_REG_MSP }, { "vbr", M68K_REG_VBR },
+    { "cacr", M68K_REG_CACR }, { "caar", M68K_REG_CAAR }, { "sfc", M68K_REG_SFC },
+    { "dfc", M68K_REG_DFC },
+};
+
+static int find_reg(const char *name)
+{
+    for (size_t i = 0; i < sizeof reg_names / sizeof reg_names[0]; i++)
+        if (!strcasecmp(name, reg_names[i].name))
+            return (int)i;
+    return -1;
+}
+
+bool cpu_get_reg_by_name(const char *name, uint32_t *val)
+{
+    int i = find_reg(name);
+    if (i < 0)
+        return false;
+    *val = m68k_get_reg(NULL, reg_names[i].reg);
+    return true;
+}
+
+bool cpu_set_reg_by_name(const char *name, uint32_t val)
+{
+    int i = find_reg(name);
+    if (i < 0)
+        return false;
+    m68k_set_reg(reg_names[i].reg, val);
+    return true;
 }
 
 bool cpu_breakpoint_hit(uint32_t *pc)
@@ -352,4 +514,38 @@ void cpu_dump_regs(FILE *fp, const char *eol)
             m68k_get_reg(NULL, M68K_REG_MSP), m68k_get_reg(NULL, M68K_REG_VBR), eol);
     cpu_disasm(pc, dis, sizeof dis);
     fprintf(fp, "next: %08x  %s%s", pc, dis, eol);
+}
+
+void cpu_state(state *s)
+{
+    unsigned size = m68k_context_size();
+    uint8_t *ctx = malloc(size);
+    if (!ctx) {
+        state_field(s, "m68k", NULL, 1);   /* forces an error */
+        return;
+    }
+    m68k_get_context(ctx);
+    state_field(s, "m68k", ctx, size);
+    if (state_loading(s)) {
+        m68k_set_context(ctx);
+        /* the context holds host pointers (cycle tables, callbacks) that are
+         * only valid in the process that saved it: rebuild them */
+        m68k_set_cpu_type(CPU_TYPE);
+        m68k_set_int_ack_callback(NULL);
+        m68k_set_bkpt_ack_callback(NULL);
+        m68k_set_reset_instr_callback(NULL);
+        m68k_set_tas_instr_callback(NULL);
+        m68k_set_illg_instr_callback(NULL);
+        m68k_set_trap_instr_callback(NULL);
+        m68k_set_pc_changed_callback(NULL);
+        m68k_set_fc_callback(NULL);
+        m68k_set_instr_hook_callback(NULL);
+    }
+    free(ctx);
+    state_field(s, "cacr", &cacr, sizeof cacr);
+    state_field(s, "icache", icache, sizeof icache);
+    state_field(s, "insn_count", &n_insn, sizeof n_insn);
+    state_field(s, "berr_count", &n_berr, sizeof n_berr);
+    state_field(s, "history", history, sizeof history);
+    state_field(s, "hist_pos", &hist_pos, sizeof hist_pos);
 }

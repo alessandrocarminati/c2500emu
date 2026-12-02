@@ -7,6 +7,9 @@
 #include "bus.h"
 #include "cpu.h"
 #include "machine.h"
+#include "monitor.h"
+#include "state.h"
+#include <unistd.h>
 #include "host/console.h"
 
 static void usage(FILE *fp)
@@ -39,6 +42,10 @@ static void usage(FILE *fp)
 "      --timer-div N       CPU cycles per system timer tick (default 20 = 1 MHz)\n"
 "\n"
 "Debugging:\n"
+"  -d, --debug             start in the debug monitor (\"help\" lists commands);\n"
+"                          on a terminal breakpoints/watchpoints and Ctrl-] d\n"
+"                          enter it anyway\n"
+"      --load-state FILE   resume from a snapshot saved with the monitor's save\n"
 "      --disasm ADDR[:N]   disassemble N (default 32) instructions at ADDR and exit;\n"
 "                          with --break/--until/--max-cycles, after the run stops\n"
 "      --dump ADDR[:LEN]   hex dump LEN (default 256) bytes at ADDR, same timing\n"
@@ -49,7 +56,7 @@ static void usage(FILE *fp)
 "  -q, --quiet             errors only\n"
 "\n"
 "Console: stdin/stdout. On a terminal, Ctrl-] then q quits, b sends BREAK,\n"
-"r dumps CPU registers.\n"
+"r dumps CPU registers, d enters the debug monitor.\n"
 "\n"
 "Exit status: 0 normal stop or --until matched, 1 error, 2 cycle limit hit\n"
 "while waiting for --until, 3 CPU halted.\n", fp);
@@ -76,7 +83,8 @@ int main(int argc, char **argv)
 {
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
            OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
-           OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME };
+           OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME,
+           OPT_DEBUG, OPT_LOAD_STATE };
     static const struct option opts[] = {
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
@@ -99,6 +107,8 @@ int main(int argc, char **argv)
         { "telnet",        required_argument, 0, OPT_TELNET },
         { "telnet-wait",   no_argument,       0, OPT_TELNET_WAIT },
         { "realtime",      no_argument,       0, OPT_REALTIME },
+        { "debug",         no_argument,       0, OPT_DEBUG },
+        { "load-state",    required_argument, 0, OPT_LOAD_STATE },
         { "trace-start",   required_argument, 0, OPT_TRACE_START },
         { "log",           required_argument, 0, 'l' },
         { "verbose",       no_argument,       0, 'v' },
@@ -116,10 +126,12 @@ int main(int argc, char **argv)
     const char *disasm = NULL;
     const char *dump = NULL;
     int telnet_port = 0;
+    bool debug = false;
+    const char *load_state = NULL;
     bool telnet_wait = false;
     int c;
 
-    while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:vqh", opts, NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:dvqh", opts, NULL)) != -1) {
         switch (c) {
         case 'r': cfg.rom_path = optarg; break;
         case 'f': cfg.flash_path = optarg; break;
@@ -146,6 +158,7 @@ int main(int argc, char **argv)
         }
         case 't': cfg.trace_path = optarg; break;
         case 'l': log_path = optarg; break;
+        case 'd': debug = true; break;
         case 'v': log_verbosity++; break;
         case 'q': log_verbosity = LOG_ERROR; break;
         case OPT_SCRAMBLED:
@@ -168,6 +181,8 @@ int main(int argc, char **argv)
             break;
         case OPT_TELNET_WAIT: telnet_wait = true; break;
         case OPT_REALTIME:    cfg.realtime = true; break;
+        case OPT_DEBUG:       debug = true; break;
+        case OPT_LOAD_STATE:  load_state = optarg; break;
         case OPT_MAX_CYCLES:  cfg.max_cycles = parse_u64(optarg, "cycle count"); break;
         case OPT_UNTIL:       cfg.until = optarg; break;
         case OPT_WATCHDOG:    cfg.watchdog_reset = true; break;
@@ -198,9 +213,25 @@ int main(int argc, char **argv)
             log_close();
             return 1;
         }
-        why = machine_run();
+        if (load_state && state_load(load_state) != 0) {
+            LOGE("main", "cannot load snapshot %s", load_state);
+            console_shutdown();
+            machine_shutdown();
+            log_close();
+            return 1;
+        }
+        /* The monitor needs a terminal, or --debug (then it reads commands
+         * from stdin, which is no longer guest input). */
+        bool interactive = debug || isatty(STDIN_FILENO);
+        if (debug && !isatty(STDIN_FILENO))
+            console_stdin_is_guest(false);
+        why = debug ? STOP_MONITOR : machine_run();
+        if (interactive && (why == STOP_BREAKPOINT || why == STOP_WATCHPOINT ||
+                            why == STOP_MONITOR || why == STOP_HALTED))
+            why = monitor_session(why);
         console_shutdown();
-        if (log_verbosity >= LOG_INFO || why == STOP_HALTED)
+        if ((log_verbosity >= LOG_INFO && !interactive) || why == STOP_HALTED ||
+            why == STOP_BREAKPOINT || why == STOP_WATCHPOINT)
             machine_report(why);
     }
     if (disasm) {

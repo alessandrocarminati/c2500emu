@@ -14,6 +14,7 @@
 #ifndef C2500_INTC_H
 #define C2500_INTC_H
 
+#include <stdio.h>
 #include "common.h"
 
 /* Levels used on the 2500 (from the original emulator) */
@@ -28,5 +29,6 @@ void intc_reset(void);
 void intc_set_line(int level, enum irq_source src, bool asserted);
 void intc_pulse(int level);
 int  intc_level(void);          /* highest requested level, 0 = none */
+void intc_info(FILE *fp);
 
 #endif

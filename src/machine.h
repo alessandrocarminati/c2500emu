@@ -32,11 +32,17 @@ typedef struct machine_config {
 } machine_config;
 
 enum stop_reason {
-    STOP_QUIT, STOP_MAX_CYCLES, STOP_UNTIL, STOP_BREAKPOINT, STOP_HALTED
+    STOP_QUIT, STOP_MAX_CYCLES, STOP_UNTIL, STOP_BREAKPOINT, STOP_HALTED,
+    STOP_WATCHPOINT, STOP_MONITOR
 };
 
 int  machine_init(const machine_config *cfg);   /* 0 on success */
 enum stop_reason machine_run(void);
+/* Execute one instruction (breakpoints ignored); devices advance too.
+ * Returns STOP_QUIT-like reasons or (enum stop_reason)-1 if nothing stopped. */
+enum stop_reason machine_step(void);
+const char *machine_stop_detail(void);   /* text for the last stop */
+uint64_t machine_total_cycles(void);
 void machine_shutdown(void);
 void machine_report(enum stop_reason why);
 

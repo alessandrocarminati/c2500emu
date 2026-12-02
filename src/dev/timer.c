@@ -27,6 +27,7 @@
  */
 #include "timer.h"
 #include "../intc.h"
+#include "../state.h"
 
 static struct {
     uint8_t  control;
@@ -171,3 +172,20 @@ void timer_init(uint32_t cycles_per_tick, bool watchdog_reset, uint64_t (*now)(v
 }
 
 const io_region *timer_region(void) { return &region; }
+
+void timer_state(state *s)
+{
+    state_field(s, "timer_control", &t.control, sizeof t.control);
+    state_field(s, "timer_count", t.count, sizeof t.count);
+    state_field(s, "timer_reload2", &t.reload2, sizeof t.reload2);
+    state_field(s, "timer_wd_armed", &t.wd_armed, sizeof t.wd_armed);
+    state_field(s, "timer_last", &t.last, sizeof t.last);
+}
+
+void timer_info(FILE *fp)
+{
+    sync();
+    fprintf(fp, "timer: control=%02x  c0 (watchdog)=%u%s  c1=%u  c2=%u/%u%s\n", t.control,
+            t.count[0], t.wd_armed ? " armed" : "", t.count[1], t.count[2], t.reload2,
+            t.reload2 == 1 ? " (NMI off)" : "");
+}

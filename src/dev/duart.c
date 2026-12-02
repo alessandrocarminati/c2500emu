@@ -29,6 +29,7 @@
 #include <string.h>
 #include "duart.h"
 #include "../intc.h"
+#include "../state.h"
 #include "../host/console.h"
 
 #define SR_RXRDY  0x01
@@ -281,3 +282,20 @@ void duart_init(uint32_t cpu_hz)
 }
 
 const io_region *duart_region(void) { return &region; }
+
+void duart_state(state *s)
+{
+    state_field(s, "duart", &d, sizeof d);
+}
+
+void duart_info(FILE *fp)
+{
+    for (int i = 0; i < 2; i++) {
+        struct channel *c = &d.ch[i];
+        fprintf(fp, "duart %c: SR=%02x MR1=%02x MR2=%02x CSR=%02x rx%s tx%s fifo=%d\n", 'A' + i,
+                c->sr, c->mr1, c->mr2, c->csr, c->rx_en ? "+" : "-", c->tx_en ? "+" : "-",
+                c->fifo_n);
+    }
+    fprintf(fp, "duart: ISR=%02x IMR=%02x ACR=%02x counter=%u/%u%s\n", isr_value(), d.imr, d.acr,
+            d.ctr, d.ctr_preset, d.ctr_running ? " running" : "");
+}

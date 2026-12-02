@@ -21,6 +21,26 @@ void cpu_add_breakpoint(uint32_t pc);
 void cpu_add_watch(uint32_t addr, uint32_t len);
 bool cpu_breakpoint_hit(uint32_t *pc);   /* true once after a hit */
 
+/* Breakpoints and watchpoints with ids, for the monitor. */
+int  cpu_bp_add(uint32_t pc);            /* returns id, -1 if full */
+bool cpu_bp_del(int id);
+void cpu_bp_list(FILE *fp);
+void cpu_bp_enable(bool on);             /* disabled while single-stepping */
+int  cpu_bp_find(uint32_t pc);           /* id, 0 if none */
+void cpu_bp_resume(void);                /* call before continuing from a stop */
+
+#define WATCH_R    1u
+#define WATCH_W    2u
+#define WATCH_STOP 4u                    /* stop after the access, else log */
+int  cpu_watch_add(uint32_t addr, uint32_t len, unsigned flags);
+bool cpu_watch_del(int id);
+void cpu_watch_list(FILE *fp);
+bool cpu_watch_hit(char *desc, size_t len);   /* true once after a stop */
+
+int  cpu_history(uint32_t *out, int max);     /* last executed PCs, oldest first */
+bool cpu_get_reg_by_name(const char *name, uint32_t *val);
+bool cpu_set_reg_by_name(const char *name, uint32_t val);
+
 uint64_t cpu_instructions(void);
 uint64_t cpu_bus_errors(void);
 bool     cpu_halted(void);

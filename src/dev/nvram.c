@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "nvram.h"
+#include "../state.h"
 
 static uint8_t mem[NVRAM_SIZE];
 static bool dirty;
@@ -65,4 +66,9 @@ int nvram_save(const char *path)
         return -1;
     dirty = false;
     return 0;
+}
+
+void nvram_state(state *s)
+{
+    state_field(s, "nvram", mem, sizeof mem);
 }

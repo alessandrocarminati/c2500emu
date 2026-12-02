@@ -2,6 +2,7 @@
 #ifndef C2500_TIMER_H
 #define C2500_TIMER_H
 
+#include <stdio.h>
 #include "../bus.h"
 
 /* now: returns the exact emulated time in CPU cycles */
@@ -11,5 +12,6 @@ void timer_reset(void);
  * watchdog expired and a board reset was requested. */
 bool timer_advance(void);
 const io_region *timer_region(void);
+void timer_info(FILE *fp);
 
 #endif
