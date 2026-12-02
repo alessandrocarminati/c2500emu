@@ -24,6 +24,7 @@
 #include "../cpu.h"
 #include "../intc.h"
 #include "lance.h"
+#include "hd64570.h"
 #include "../state.h"
 
 static uint16_t regs[6];
@@ -62,7 +63,7 @@ static uint16_t sysctl_read16(void *o, uint32_t off)
     if (idx == 0)
         regs[0] &= 0x00ff;
     if (idx == 3)   /* interface interrupt status (see lance_irq_bit) */
-        v = (uint16_t)((interfaces_int & ~0x000f) | lance_irq_status());
+        v = (uint16_t)((interfaces_int & ~0x040f) | lance_irq_status() | hd64570_irq_status());
     return v;
 }
 
@@ -75,8 +76,11 @@ static void sysctl_write16(void *o, uint32_t off, uint16_t v)
     regs[1] = (uint16_t)(0x0300 | (regs[1] & 0xff));
     if (idx == 3)
         interfaces_int = v;
-    if (idx == 2)
+    if (idx == 2) {   /* network reset lines */
         lance_reset_lines(v);
+        if (v & 0x0004)
+            hd64570_reset();
+    }
     update_status();
 }
 

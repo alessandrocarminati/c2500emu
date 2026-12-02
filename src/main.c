@@ -34,6 +34,10 @@ static void usage(FILE *fp)
 "      --realtime          do not run faster than real time\n"
 "\n"
 "Network:\n"
+"      --board MODEL       2501 (1 Ethernet, 2 serial) or 2514 (2 Ethernet,\n"
+"                          2 serial): rewrites the cookie's board fields\n"
+"      --serial0 SPEC, --serial1 SPEC   serial backend: none (no cable) or\n"
+"                          udp:LPORT:HOST:RPORT (HDLC frames; V.35 DTE cable)\n"
 "      --eth0 SPEC, --eth1 SPEC   Ethernet backend: none (default, no cable),\n"
 "                          tap:NAME, or udp:LPORT:HOST:RPORT (one frame per\n"
 "                          datagram; point two emulators at each other)\n"
@@ -89,7 +93,8 @@ int main(int argc, char **argv)
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
            OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME,
-           OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1 };
+           OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
+           OPT_BOARD };
     static const struct option opts[] = {
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
@@ -115,6 +120,9 @@ int main(int argc, char **argv)
         { "debug",         no_argument,       0, OPT_DEBUG },
         { "eth0",          required_argument, 0, OPT_ETH0 },
         { "eth1",          required_argument, 0, OPT_ETH1 },
+        { "serial0",       required_argument, 0, OPT_SERIAL0 },
+        { "serial1",       required_argument, 0, OPT_SERIAL1 },
+        { "board",         required_argument, 0, OPT_BOARD },
         { "load-state",    required_argument, 0, OPT_LOAD_STATE },
         { "trace-start",   required_argument, 0, OPT_TRACE_START },
         { "log",           required_argument, 0, 'l' },
@@ -191,6 +199,15 @@ int main(int argc, char **argv)
         case OPT_DEBUG:       debug = true; break;
         case OPT_ETH0:        cfg.eth[0] = optarg; break;
         case OPT_ETH1:        cfg.eth[1] = optarg; break;
+        case OPT_SERIAL0:     cfg.serial[0] = optarg; break;
+        case OPT_SERIAL1:     cfg.serial[1] = optarg; break;
+        case OPT_BOARD:
+            cfg.board = (int)parse_u64(optarg, "board");
+            if (cfg.board != 2501 && cfg.board != 2514) {
+                fprintf(stderr, "--board: 2501 or 2514\n");
+                return 1;
+            }
+            break;
         case OPT_LOAD_STATE:  load_state = optarg; break;
         case OPT_MAX_CYCLES:  cfg.max_cycles = parse_u64(optarg, "cycle count"); break;
         case OPT_UNTIL:       cfg.until = optarg; break;

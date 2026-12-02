@@ -432,14 +432,17 @@ static void reset_unit(int u)
     update_irq(u);
 }
 
-/* System control reg2: per-interface reset lines, numbered like the
- * interrupt status bits. The boot ROM pulses 0x000F before starting IOS;
- * IOS 12.1 pulses Ethernet0's bit before initialising it. */
+/* System control reg2: per-interface reset lines. The boot
+ * ROM pulses 0x000F before starting IOS; IOS pulses Ethernet0's bit before
+ * initialising it. */
 void lance_reset_lines(uint16_t mask)
 {
-    for (int u = 0; u < 2; u++)
-        if (mask & lance_irq_bit(u))
-            reset_unit(u);
+    /* Cancun: Ethernet0's reset line is the network B interrupt,
+     * Ethernet1 of a 2E2T board the network E interrupt */
+    if (mask & 0x0002)
+        reset_unit(0);
+    if (mask & 0x0010)
+        reset_unit(1);
 }
 
 void lance_reset(void)

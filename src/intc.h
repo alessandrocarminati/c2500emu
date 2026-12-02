@@ -20,10 +20,12 @@
 /* Levels used on the 2500 (from the original emulator) */
 #define IRQ_LEVEL_TIMER   7   /* system timer, NMI */
 #define IRQ_LEVEL_DUART   5
-#define IRQ_LEVEL_LANCE   4   /* commented out in the original */
+#define IRQ_LEVEL_LANCE   4   /* network interfaces (LANCE, HD64570) */
+#define IRQ_LEVEL_SERIAL_MODEM 3   /* serial modem-control change */
 
 /* Level-source identifiers (bit positions) */
-enum irq_source { IRQ_SRC_DUART = 0, IRQ_SRC_LANCE0, IRQ_SRC_LANCE1, IRQ_SRC_COUNT };
+enum irq_source { IRQ_SRC_DUART = 0, IRQ_SRC_LANCE0, IRQ_SRC_LANCE1, IRQ_SRC_SERIAL,
+                  IRQ_SRC_MODEM, IRQ_SRC_COUNT };
 
 void intc_reset(void);
 void intc_set_line(int level, enum irq_source src, bool asserted);

@@ -161,6 +161,13 @@ int cookie_load(const char *path)
 const io_region *cookie_region(void) { return &region; }
 uint8_t cookie_board_type(void) { return (uint8_t)(c.stored[0] >> 8); }
 
+void cookie_set_board(uint8_t interfaces, uint8_t processor)
+{
+    c.stored[0] = (uint16_t)((c.stored[0] & 0x00ff) | interfaces << 8);
+    c.stored[4] = (uint16_t)((c.stored[4] & 0x00ff) | processor << 8);   /* byte 8 */
+    memcpy(c.ram, c.stored, sizeof c.ram);
+}
+
 void cookie_state(state *s)
 {
     state_field(s, "cookie", &c, sizeof c);

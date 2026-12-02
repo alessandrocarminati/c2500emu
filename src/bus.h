@@ -37,6 +37,8 @@ typedef struct io_region {
     uint16_t  (*read16)(void *opaque, uint32_t off);
     void      (*write16)(void *opaque, uint32_t off, uint16_t val);
     const uint8_t *peek_mem;   /* optional backing store for bus_peek8() */
+    bool        absent;        /* nothing fitted: accesses bus-error, so
+                                  IOS probe reads see no device */
 } io_region;
 
 /* Result of a bus access that hit an invalid address. */

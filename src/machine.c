@@ -13,6 +13,7 @@
 #include "dev/cookie.h"
 #include "dev/duart.h"
 #include "dev/flash.h"
+#include "dev/hd64570.h"
 #include "dev/lance.h"
 #include "dev/nvram.h"
 #include "dev/sysctl.h"
@@ -27,6 +28,7 @@
 static machine_config cfg;
 static uint8_t  *rom;
 static netdev   *nets[2];
+static netdev   *serials[2];
 static uint32_t  rom_size;
 static FILE     *trace_fp;
 static uint64_t  total_cycles;
@@ -66,6 +68,7 @@ void machine_reset_devices(void)
     timer_reset();
     duart_reset();
     lance_reset();
+    hd64570_reset();
     flash_reset();
     intc_reset();
 }
@@ -119,6 +122,11 @@ int machine_init(const machine_config *c)
         LOGE("machine", "cannot load cookie image %s", cfg.cookie_path);
         return -1;
     }
+    /* --board: rewrite the cookie's interfaces/processor fields */
+    if (cfg.board == 2501)
+        cookie_set_board(7, 6);      /* INTERFACE_1E2T: Ethernet0, Serial0/1 */
+    else if (cfg.board == 2514)
+        cookie_set_board(0x14, 6);   /* INTERFACE_2E2T: Ethernet0/1, Serial0/1 */
     sysctl_init();
     timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
     duart_init(CPU_HZ);
@@ -141,7 +149,26 @@ int machine_init(const machine_config *c)
     bus_add_io(duart_region());
     bus_add_io(lance_region(0));
     bus_add_io(lance_region(1));
-    lance_irq_enable(1, cfg.eth[1] != NULL);
+    lance_irq_enable(1, cfg.eth[1] != NULL || cookie_board_type() == 0x14);
+
+    hd64570_init();
+    for (int i = 0; i < 2; i++) {
+        if (cfg.serial[i] && !strncmp(cfg.serial[i], "tap:", 4)) {
+            LOGE("machine", "serial ports carry HDLC frames: use none or udp:, not tap:");
+            return -1;
+        }
+        serials[i] = net_open(cfg.serial[i]);
+        if (!serials[i])
+            return -1;
+        hd64570_attach(i, serials[i]);
+    }
+    bus_add_io(hd64570_region());
+    bus_add_io(hd64570_devreg_region());
+    /* Async serial block (LSS) of 2509-2512 boards: IOS probes it with
+     * probe reads to tell a 2511 from a 2501; nothing is fitted. */
+    static const io_region lss = { .name = "lss", .base = 0x02134000, .size = 0x100,
+                                   .absent = true };
+    bus_add_io(&lss);
     if (cfg.eth[1] && cookie_board_type() != 0x14)
         LOGW("machine", "--eth1 with a single-Ethernet cookie (type %02x, dual is 14): "
              "the boot ROM and IOS will not service its interrupts", cookie_board_type());
@@ -193,6 +220,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         machine_reset();
     duart_advance((uint64_t)done);
     lance_step();
+    hd64570_step();
 
     if (cpu_watch_hit(stop_detail, sizeof stop_detail))
         return STOP_WATCHPOINT;
@@ -206,6 +234,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         if (cfg.realtime)
             pace();
         lance_poll_rx();
+        hd64570_poll_rx();
         switch (console_poll()) {
         case CONS_QUIT:
             return STOP_QUIT;
@@ -303,7 +332,8 @@ void machine_shutdown(void)
     flash_free();
     for (int i = 0; i < 2; i++) {
         net_close(nets[i]);
-        nets[i] = NULL;
+        net_close(serials[i]);
+        nets[i] = serials[i] = NULL;
     }
     bus_free();
 }

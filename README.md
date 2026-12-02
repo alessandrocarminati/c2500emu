@@ -78,7 +78,9 @@ NVRAM changes are not written back unless `--save-nvram` is given.
 - Ethernet0 is a working LANCE: IOS 10.3 to 12.1 answer pings and ARP
   through a TAP device or the UDP backend, and two emulators can be wired
   together. Ethernet1 answers but is only wired up with `--eth1`
-  (unverified). Serial interfaces are not emulated.
+  (unverified). Serial0/1 (HD64570) work with `--board 2501`
+  (or 2514) and `--serial0 udp:LPORT:HOST:RPORT`: two emulators back to back
+  bring up Cisco HDLC and ping (IOS 10.3 and 12.1 tested).
 - Flash is four bit-reversed Intel 28F016SA chips; IOS identifies them and
   reports "8192K bytes of processor board System flash (Read ONLY)".
 

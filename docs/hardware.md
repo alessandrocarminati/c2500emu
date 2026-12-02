@@ -241,3 +241,20 @@ keep it mostly disabled. The data cache is not modelled.
   loaded at `0x03000000`.
 - `IOS/uclinux.c2500.bin`: uClinux, same header format (not tested yet).
 - `nvram.bin`: 32 KB NVRAM with a saved configuration (hostname `cisco1`).
+
+## Ground truth
+
+The observations below confirm or correct the notes above:
+
+- **Cookie:** byte 0 = interfaces (2 = 2E, 7 = 1E2T, 0x14 = 2E2T); byte 8 =
+  processor (6 = Cancun). The repo cookie (2E on Cancun) is an inconsistent
+  pair. `--board 2501|2514` rewrites both fields.
+- **System registers:** reg0 = Control (0x0100 bus timeout, 0xC200 parity
+  bits), reg1 = hardware revision / Control2 (0x80 VPPEN, 0x30 memory size),
+  reg2 = Reset, reg3 = Interrupt status (bit 2 serial "network C", bit 10
+  serial modem change, level 3).
+- **HD64570:** chip at `0x02132000` (CPU byte address = chip register ^ 1),
+  device registers at `0x02132100/02`. See `src/dev/hd64570.c` for the
+  model, including the chained-block DMA layout.
+- **LSS block:** `0x02134000` bus-errors, so IOS's probe reads see a
+  2501 rather than a 2511.

@@ -86,5 +86,16 @@ if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios10.3.9.bin ];
     fi
 fi
 
+# Serial: two 2501s back to back over HDLC (needs python3)
+if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios10.3.9.bin ]; then
+    if python3 -I tests/serialpair.py "$EMU" "$ROM" "$COOKIE" IOS/ios10.3.9.bin >/dev/null 2>&1; then
+        echo "PASS serial-pair"
+        pass=$((pass + 1))
+    else
+        echo "FAIL serial-pair (run tests/serialpair.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+fi
+
 echo "passed $pass, failed $fail, skipped $skip"
 [ $fail -eq 0 ]

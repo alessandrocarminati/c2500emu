@@ -167,6 +167,11 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
             LOGD("bus", "read%d from unclaimed I/O %08x", size * 8, addr);
             return 0;
         }
+        if (r->absent) {
+            f->faulted = true;
+            f->addr = addr;
+            return 0;
+        }
         uint32_t off = addr - r->base;
         switch (size) {
         case 1: return io_read8(r, off);
@@ -229,6 +234,11 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
         io_region *r = find_io(addr);
         if (!r) {
             LOGD("bus", "write%d %08x to unclaimed I/O %08x", size * 8, val, addr);
+            return;
+        }
+        if (r->absent) {
+            f->faulted = true;
+            f->addr = addr;
             return;
         }
         uint32_t off = addr - r->base;
