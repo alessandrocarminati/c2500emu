@@ -6863,6 +6863,7 @@ M68KMAKE_OP(movec, 32, rc, .)
 					{
 						REG_CACR = REG_DA[(word2 >> 12) & 15] & 0x0f;
 					}
+					m68k_cacr_written(REG_DA[(word2 >> 12) & 15]);	/* c2500emu patch */
 					return;
 				}
 				m68ki_exception_illegal();

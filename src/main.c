@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "bus.h"
+#include "cpu.h"
 #include "machine.h"
 #include "host/console.h"
 
@@ -15,6 +17,8 @@ static void usage(FILE *fp)
 "  -r, --rom FILE          boot ROM image (required)\n"
 "      --rom-scrambled MODE  auto|yes|no (default auto: detected from vectors)\n"
 "  -f, --flash FILE        system flash contents, e.g. an IOS image\n"
+"      --flash-size MB     flash bank size: 4 or 8 (default 8)\n"
+"      --save-flash        write flash changes back to the --flash FILE on exit\n"
 "  -n, --nvram FILE        32 KB configuration NVRAM image\n"
 "      --save-nvram        write NVRAM changes back to FILE on exit\n"
 "  -c, --cookie FILE       32-byte X24C44 cookie (board id, serial, MAC)\n"
@@ -24,10 +28,14 @@ static void usage(FILE *fp)
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
 "      --until TEXT        stop once the console prints TEXT (exit 0)\n"
 "  -b, --break ADDR        stop before executing ADDR (hex, repeatable)\n"
+"  -w, --watch ADDR[:LEN]  log CPU reads/writes of LEN bytes at ADDR (hex)\n"
 "      --watchdog          reset the board when the watchdog expires\n"
 "      --timer-div N       CPU cycles per system timer tick (default 20 = 1 MHz)\n"
 "\n"
 "Debugging:\n"
+"      --disasm ADDR[:N]   disassemble N (default 32) instructions at ADDR and exit;\n"
+"                          with --break/--until/--max-cycles, after the run stops\n"
+"      --dump ADDR[:LEN]   hex dump LEN (default 256) bytes at ADDR, same timing\n"
 "  -t, --trace FILE        write an instruction trace (disassembly) to FILE\n"
 "      --trace-start N     start tracing at instruction N\n"
 "  -l, --log FILE          diagnostics to FILE instead of stderr\n"
@@ -55,11 +63,13 @@ static uint64_t parse_u64(const char *s, const char *what)
 int main(int argc, char **argv)
 {
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
-           OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START };
+           OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP };
     static const struct option opts[] = {
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
         { "flash",         required_argument, 0, 'f' },
+        { "flash-size",    required_argument, 0, OPT_FLASH_SIZE },
+        { "save-flash",    no_argument,       0, OPT_SAVE_FLASH },
         { "nvram",         required_argument, 0, 'n' },
         { "save-nvram",    no_argument,       0, OPT_SAVE_NVRAM },
         { "cookie",        required_argument, 0, 'c' },
@@ -67,9 +77,12 @@ int main(int argc, char **argv)
         { "max-cycles",    required_argument, 0, OPT_MAX_CYCLES },
         { "until",         required_argument, 0, OPT_UNTIL },
         { "break",         required_argument, 0, 'b' },
+        { "watch",         required_argument, 0, 'w' },
         { "watchdog",      no_argument,       0, OPT_WATCHDOG },
         { "timer-div",     required_argument, 0, OPT_TIMER_DIV },
         { "trace",         required_argument, 0, 't' },
+        { "disasm",        required_argument, 0, OPT_DISASM },
+        { "dump",          required_argument, 0, OPT_DUMP },
         { "trace-start",   required_argument, 0, OPT_TRACE_START },
         { "log",           required_argument, 0, 'l' },
         { "verbose",       no_argument,       0, 'v' },
@@ -80,12 +93,15 @@ int main(int argc, char **argv)
     machine_config cfg = {
         .rom_scrambled = -1,
         .ram_mb = 8,
+        .flash_mb = 8,
         .timer_cycles_per_tick = 20,   /* 1 MHz timer clock: IOS programs 4000 for its 4 ms tick */
     };
     const char *log_path = NULL;
+    const char *disasm = NULL;
+    const char *dump = NULL;
     int c;
 
-    while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:t:l:vqh", opts, NULL)) != -1) {
+    while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:vqh", opts, NULL)) != -1) {
         switch (c) {
         case 'r': cfg.rom_path = optarg; break;
         case 'f': cfg.flash_path = optarg; break;
@@ -99,6 +115,17 @@ int main(int argc, char **argv)
             }
             cfg.breakpoints[cfg.n_breakpoints++] = (uint32_t)strtoul(optarg, NULL, 16);
             break;
+        case 'w': {
+            char *end;
+            if (cfg.n_watches == 8) {
+                fprintf(stderr, "too many watches\n");
+                return 1;
+            }
+            cfg.watch_addr[cfg.n_watches] = (uint32_t)strtoul(optarg, &end, 16);
+            cfg.watch_len[cfg.n_watches] = *end == ':' ? (uint32_t)strtoul(end + 1, NULL, 0) : 1;
+            cfg.n_watches++;
+            break;
+        }
         case 't': cfg.trace_path = optarg; break;
         case 'l': log_path = optarg; break;
         case 'v': log_verbosity++; break;
@@ -110,6 +137,10 @@ int main(int argc, char **argv)
             else { fprintf(stderr, "--rom-scrambled: auto, yes or no\n"); return 1; }
             break;
         case OPT_SAVE_NVRAM:  cfg.save_nvram = true; break;
+        case OPT_FLASH_SIZE:  cfg.flash_mb = (uint32_t)parse_u64(optarg, "flash size"); break;
+        case OPT_SAVE_FLASH:  cfg.save_flash = true; break;
+        case OPT_DISASM:      disasm = optarg; break;
+        case OPT_DUMP:        dump = optarg; break;
         case OPT_MAX_CYCLES:  cfg.max_cycles = parse_u64(optarg, "cycle count"); break;
         case OPT_UNTIL:       cfg.until = optarg; break;
         case OPT_WATCHDOG:    cfg.watchdog_reset = true; break;
@@ -129,11 +160,37 @@ int main(int argc, char **argv)
         log_close();
         return 1;
     }
-    console_init();
-    enum stop_reason why = machine_run();
-    console_shutdown();
-    if (log_verbosity >= LOG_INFO || why == STOP_HALTED)
-        machine_report(why);
+    bool run_first = cfg.n_breakpoints || cfg.until || cfg.max_cycles;
+    enum stop_reason why = STOP_QUIT;
+    if (run_first || !(disasm || dump)) {
+        console_init();
+        why = machine_run();
+        console_shutdown();
+        if (log_verbosity >= LOG_INFO || why == STOP_HALTED)
+            machine_report(why);
+    }
+    if (disasm) {
+        char *end;
+        uint32_t pc = (uint32_t)strtoul(disasm, &end, 16);
+        unsigned n = *end == ':' ? (unsigned)strtoul(end + 1, NULL, 0) : 32;
+        while (n--) {
+            char buf[128];
+            int len = cpu_disasm(pc, buf, sizeof buf);
+            printf("%08x  %s\n", pc, buf);
+            pc += (uint32_t)len;
+        }
+    }
+    if (dump) {
+        char *end;
+        uint32_t a = (uint32_t)strtoul(dump, &end, 16);
+        uint32_t len = *end == ':' ? (uint32_t)strtoul(end + 1, NULL, 0) : 256;
+        for (uint32_t i = 0; i < len; i += 16) {
+            printf("%08x ", a + i);
+            for (uint32_t j = 0; j < 16 && i + j < len; j++)
+                printf("%s%02x", j % 4 ? "" : " ", bus_peek8(a + i + j));
+            printf("\n");
+        }
+    }
     machine_shutdown();
     log_close();
 

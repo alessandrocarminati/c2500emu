@@ -10,6 +10,7 @@
 #include "loader.h"
 #include "dev/cookie.h"
 #include "dev/duart.h"
+#include "dev/flash.h"
 #include "dev/lance.h"
 #include "dev/nvram.h"
 #include "dev/sysctl.h"
@@ -21,7 +22,7 @@
 #define POLL_SLICES  32       /* poll host input every 1.6 ms emulated */
 
 static machine_config cfg;
-static uint8_t  *rom, *flash;
+static uint8_t  *rom;
 static uint32_t  rom_size;
 static FILE     *trace_fp;
 static uint64_t  total_cycles;
@@ -34,6 +35,7 @@ void machine_reset_devices(void)
     timer_reset();
     duart_reset();
     lance_reset();
+    flash_reset();
     intc_reset();
 }
 
@@ -50,8 +52,6 @@ void machine_reset(void)
 
 int machine_init(const machine_config *c)
 {
-    uint32_t size;
-
     cfg = *c;
     if (cfg.ram_mb != 4 && cfg.ram_mb != 8 && cfg.ram_mb != 16) {
         LOGE("machine", "RAM size must be 4, 8 or 16 MB");
@@ -68,23 +68,12 @@ int machine_init(const machine_config *c)
         return -1;
     bus_set_rom(rom, rom_size);
 
-    /* Flash window: erased (0xFF) apart from the image */
-    flash = malloc(FLASH_WINDOW);
-    if (!flash)
+    if (flash_init(cfg.flash_mb) != 0)
         return -1;
-    memset(flash, 0xff, FLASH_WINDOW);
-    if (cfg.flash_path) {
-        uint8_t *img = load_file(cfg.flash_path, &size, FLASH_WINDOW);
-        if (!img) {
-            LOGE("machine", "cannot load flash image %s", cfg.flash_path);
-            return -1;
-        }
-        memcpy(flash, img, size);
-        free(img);
-        LOGI("machine", "flash image %s: %u bytes at %08x%s", cfg.flash_path, size, FLASH_BASE,
-             be32(flash) == 0xbad00b1e ? " (flash file header found)" : "");
+    if (cfg.flash_path && flash_load(cfg.flash_path) != 0) {
+        LOGE("machine", "cannot load flash image %s", cfg.flash_path);
+        return -1;
     }
-    bus_set_flash(flash, FLASH_WINDOW);
 
     nvram_init();
     if (cfg.nvram_path && nvram_load(cfg.nvram_path) != 0) {
@@ -97,7 +86,7 @@ int machine_init(const machine_config *c)
         return -1;
     }
     sysctl_init();
-    timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset);
+    timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
     duart_init(CPU_HZ);
     lance_init();
 
@@ -120,11 +109,18 @@ int machine_init(const machine_config *c)
     }
     for (int i = 0; i < cfg.n_breakpoints; i++)
         cpu_add_breakpoint(cfg.breakpoints[i]);
+    for (int i = 0; i < cfg.n_watches; i++)
+        cpu_add_watch(cfg.watch_addr[i], cfg.watch_len[i]);
     if (cfg.until)
         console_set_watch(cfg.until);
 
     machine_reset();
     return 0;
+}
+
+uint64_t machine_cycles(void)
+{
+    return total_cycles + (uint64_t)cpu_slice_cycles();
 }
 
 static const char *eol(void) { return console_is_raw() ? "\r\n" : "\n"; }
@@ -150,7 +146,7 @@ enum stop_reason machine_run(void)
             return STOP_HALTED;
         }
 
-        if (timer_advance((uint64_t)done))
+        if (timer_advance())
             machine_reset();
         duart_advance((uint64_t)done);
         lance_step();
@@ -211,9 +207,15 @@ void machine_shutdown(void)
         else
             LOGE("machine", "failed to save NVRAM to %s", cfg.nvram_path);
     }
+    if (cfg.save_flash && cfg.flash_path && flash_dirty()) {
+        if (flash_save(cfg.flash_path) == 0)
+            LOGI("machine", "flash saved to %s", cfg.flash_path);
+        else
+            LOGE("machine", "failed to save flash to %s", cfg.flash_path);
+    }
     if (trace_fp)
         fclose(trace_fp);
     free(rom);
-    free(flash);
+    flash_free();
     bus_free();
 }

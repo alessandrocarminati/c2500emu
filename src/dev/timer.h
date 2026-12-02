@@ -4,11 +4,12 @@
 
 #include "../bus.h"
 
-void timer_init(uint32_t cycles_per_tick, bool watchdog_reset);
+/* now: returns the exact emulated time in CPU cycles */
+void timer_init(uint32_t cycles_per_tick, bool watchdog_reset, uint64_t (*now)(void));
 void timer_reset(void);
-/* Advance by elapsed CPU cycles. Returns true if the watchdog expired and
- * a board reset was requested. */
-bool timer_advance(uint64_t cycles);
+/* Bring the counters up to date (call once per slice). Returns true if the
+ * watchdog expired and a board reset was requested. */
+bool timer_advance(void);
 const io_region *timer_region(void);
 
 #endif

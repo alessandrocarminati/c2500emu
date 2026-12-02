@@ -14,6 +14,8 @@ typedef struct machine_config {
     int         rom_scrambled;   /* -1 auto, 0 plain, 1 scrambled */
     uint32_t    ram_mb;          /* 4, 8 or 16 */
     bool        save_nvram;      /* write NVRAM back on exit */
+    uint32_t    flash_mb;        /* 4 or 8 */
+    bool        save_flash;      /* write flash back on exit */
     bool        watchdog_reset;
     uint32_t    timer_cycles_per_tick;
 
@@ -24,6 +26,8 @@ typedef struct machine_config {
     uint64_t    trace_start;     /* instruction number to start tracing at */
     uint32_t    breakpoints[16];
     int         n_breakpoints;
+    uint32_t    watch_addr[8], watch_len[8];
+    int         n_watches;
 } machine_config;
 
 enum stop_reason {
@@ -34,6 +38,9 @@ int  machine_init(const machine_config *cfg);   /* 0 on success */
 enum stop_reason machine_run(void);
 void machine_shutdown(void);
 void machine_report(enum stop_reason why);
+
+/* Exact emulated time in CPU cycles, valid inside device handlers too. */
+uint64_t machine_cycles(void);
 
 /* Board reset: devices only (RESET instruction) or devices + CPU. */
 void machine_reset_devices(void);

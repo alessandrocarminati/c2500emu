@@ -23,3 +23,6 @@ All changes are marked `c2500emu patch`.
    breakpoints.
 4. **Stop state accessor** (`m68k.h`, `m68kcpu.c`). `m68k_get_stop_state()`
    tells the host whether the CPU is halted or sitting in STOP.
+5. **CACR write hook** (`m68k.h`, `m68k_in.c`). MOVEC to CACR calls the
+   host's `m68k_cacr_written(value)`, so the board can model the 68030
+   instruction cache (Musashi has none).

@@ -19,6 +19,7 @@
  */
 #include "sysctl.h"
 #include "../cpu.h"
+#include "../intc.h"
 
 static uint16_t regs[6];
 static uint16_t interfaces_int;

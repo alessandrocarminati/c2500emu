@@ -30,12 +30,13 @@ NVRAM changes are not written back unless `--save-nvram` is given.
 - IOS 10.3(9) boots from flash to a working `cisco1>` prompt.
 - IOS 11.0(9), 11.0(22a), 11.1(24), 11.2(16), 11.2(18), 11.3(1), 12.0(5) and
   12.1(18) all boot to "Press RETURN to get started!" with 8 MB RAM.
-  11.0(22a) reports `%SYS-3-BADRESID` (timer read-back not right yet).
+  11.0(22a) prints `%SYS-3-BADRESID` once, a startup race in that image
+  (see docs/hardware.md).
 - 16 MB RAM does not boot: the ROM tests "I/O memory" at `0x04000000`,
   which is not modelled.
 - Ethernet (LANCE) is a register stub; serial interfaces are not emulated.
-- Flash is read-only and does not answer chip-ID commands, so IOS reports
-  "System flash initialization failed" but still runs from flash.
+- Flash is four bit-reversed Intel 28F016SA chips; IOS identifies them and
+  reports "8192K bytes of processor board System flash (Read ONLY)".
 
 `docs/hardware.md` describes the hardware as modelled, and where each piece
 of knowledge comes from.

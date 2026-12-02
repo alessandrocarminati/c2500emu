@@ -8,6 +8,7 @@
 void cpu_init(void);
 void cpu_reset(void);
 int  cpu_run(int cycles);             /* returns cycles actually executed */
+int  cpu_slice_cycles(void);          /* cycles run so far in the current slice */
 
 /* A device asks for a bus error on the access in progress (raised once the
  * device handler returns). */
@@ -16,6 +17,8 @@ void cpu_signal_bus_error(uint32_t addr);
 /* Tracing and breakpoints (checked before each instruction). */
 void cpu_set_trace(FILE *fp, uint64_t start_insn);
 void cpu_add_breakpoint(uint32_t pc);
+/* Log every CPU data access overlapping [addr, addr+len) with its PC. */
+void cpu_add_watch(uint32_t addr, uint32_t len);
 bool cpu_breakpoint_hit(uint32_t *pc);   /* true once after a hit */
 
 uint64_t cpu_instructions(void);

@@ -371,6 +371,10 @@ void m68k_set_bus_fault(unsigned int addr, unsigned int ssw, unsigned int next_p
  * returns before executing the instruction at the hooked PC. */
 void m68k_stop_before_next(void);
 
+/* c2500emu patch: implemented by the host, called after MOVEC to CACR with
+ * the value written (including the write-only clear bits). */
+void m68k_cacr_written(unsigned int value);
+
 /* c2500emu patch: 0 running, 1 halted (double bus fault), 2 STOP instruction */
 int m68k_get_stop_state(void);
 

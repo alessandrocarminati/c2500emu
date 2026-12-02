@@ -34,7 +34,7 @@ sets it later. *(legacy; observed: the ROM boots this way)*
 | `02008000-0200FFFF` | — | Bus error. *(observed: the ROM probes `02008000` and expects a fault)* |
 | `02010000-023FFFFF` | On-board I/O | Registered devices below; other addresses read 0, writes ignored. |
 | `02400000-02FFFFFF` | — | Bus error. |
-| `03000000-03FFFFFF` | System flash | Holds the IOS image (starts with the `0xBAD00B1E` flash file header). Erased areas read 0xFF. The C port ignores writes; the original allowed them, which overwrote the image. |
+| `03000000-03FFFFFF` | System flash | One bank of four flash chips, see below. Holds the IOS image (starts with the `0xBAD00B1E` flash file header). Past the bank reads 0xFF. The original treated it as plain RAM, so IOS's chip probes overwrote the image. |
 | `04000000-04FFFFFF` | — | Reads 0, writes ignored. |
 | `05000000-FFFFFFFF` | — | Reads 0, writes ignored. |
 
@@ -54,6 +54,35 @@ other mismatched widths fell through to empty memory.
 | `02120100` | `0x10` | SCN2681 DUART (console + aux) | 8-bit |
 | `02130000` | `0x06` | LANCE #0 (Ethernet0) | 16-bit |
 | `02130040` | `0x06` | LANCE #1 (Ethernet1) | 16-bit |
+
+## System flash (`03000000`)
+
+*(observed in IOS 10.3(9) and the boot ROM)*
+
+- **Layout:** four 8-bit chips, one per byte lane of the 32-bit bus
+  (`lane = addr & 3`, chip address `= offset >> 2`). IOS reports "bank 0
+  chip 0..3".
+- **Bit-reversed data lines:** each chip's data lines are wired to the CPU
+  lane in reverse order. IOS writes `0x09` for READ IDENTIFIER (`0x90`), and
+  `0x55/0xAA/0x09/0x0F` for the AMD sequence `AA/55/90/F0`. Its error
+  message prints both the raw and the "reversed" ID.
+- **Probe sequence:** IOS writes `0xC3` (the same reversed or not) and reads
+  it back, apparently to check for RAM. It then tries the Intel per-chip ID
+  (`FF FF 90`, manufacturer at `+0`, device at `+4`), then the AMD
+  autoselect at chip addresses `5555/2AAA`.
+- **Chip model:** the emulator models Intel 28F016SA chips (`89 A0`, 2 MB
+  each, 8 MB bank, the size IOS reports). `--flash-size 4` gives 28F008SA
+  chips (`89 A2`) instead. Both are in the chip table of every IOS image
+  here. The Intel command set is implemented. Programming and erasing are
+  instant and Vpp is not modelled. `--save-flash` writes changes back.
+- **Probe runs from RAM:** IOS copies its probe routine into RAM before
+  running it. Between the ID command and the read it waits a delay
+  calibrated against timer counter 1. With wrong timer semantics that delay
+  came out at 30 ms, and the 4 ms timer NMI (whose handler is in flash)
+  arrived while a chip was in ID mode.
+- **reg1 bit 7:** system control reg1 bit `0x80` is set by both the ROM and
+  IOS around flash command sequences. It is probably Vpp/write enable. It is
+  not an NMI mask: the ROM waits for timer ticks while it is set.
 
 ## Interrupt levels
 
@@ -88,23 +117,40 @@ otherwise. The fault must therefore **not** set the bus-error status bit.
 
 ## System timer (`02120040`)
 
+Three 16-bit **down**-counters at 1 MHz, behaving like Intel 8254 counters.
+
 | Off | Width | Function |
 |---|---|---|
-| `0x00` | byte | Control. Bit `0x40` enables the watchdog. |
-| `0x10` | word | Counter 0 limit: watchdog. The ROM uses 16000 (16 ms). |
-| `0x20` | word | Counter 1 limit: one-shot, level 7 on expiry. The ROM uses 16384. |
-| `0x30` | word | Counter 2 limit: periodic, level 7 on expiry. IOS uses 4000 (4 ms system tick). |
+| `0x00` | byte | Control. Bit `0x40` enables the watchdog. *(legacy)* |
+| `0x10` | word | Counter 0: watchdog, one-shot (8254 mode 0). IOS loads `1000 × ms`, the ROM 16000. |
+| `0x20` | word | Counter 1: free-running down-counter for delays and calibration (8254 mode 4). No interrupt. |
+| `0x30` | word | Counter 2: rate generator (8254 mode 2), level 7 NMI on every reload. 4000 = 4 ms system tick. |
 
-Reading a counter word returns its current count. Counters count up from 0
-and expire when count > limit. A limit of 0 disables the counter; a limit of
-1 expires without an interrupt. *(legacy, unverified: IOS 11.0 reports
-"Clock hardware returned bad residual", so the read-back semantics are
-probably wrong.)*
+Writing a counter loads it; reading returns the current count, exact to the
+CPU cycle. *(observed in IOS 10.3(9) at `0x0311756c-0x0311780c`.)* IOS has
+two timer drivers, picked by a board-type variable. One uses these word
+registers. The other drives an 8254 at `0x02120000-3` with the same values
+(control words `0x30`, `0x78`, `0xB4`; latch `0x48`/`0x84`). To measure
+time, IOS loads counter 1 with `0x4000`, waits, and computes
+`0x4000 − count`. The tick residual is counter 2's current count.
 
-**Clock:** 1 MHz, i.e. one tick every 20 CPU cycles *(observed: with this
-rate IOS 10.3's reported uptime matches emulated time; at 1 tick/cycle the
-console exec timeout fired within seconds)*. The original advanced the
-counters by a count of memory accesses.
+The original model counted *up* and also pulsed the NMI from counter 1.
+That made IOS's calibrated delays about 10,000 times too long and caused
+`%SYS-3-BADRESID`.
+
+Kept from the original: a counter 2 value of 1 stops the NMI (the boot ROM
+writes 1 while it reconfigures). The ROM leaves the 4 ms NMI running when it
+jumps to IOS; its own handler refreshes the watchdog.
+
+IOS 11.0(22a) still prints "%SYS-3-BADRESID: Clock hardware returned bad
+residual 0" once. The tick handler (`0x03103d60`) runs while IOS is still
+clearing BSS, before the reload variable is set. The Delphi version's log
+shows the same message, so it is probably a real race in that image, not an
+emulator bug.
+
+**Clock:** 1 MHz, one tick every 20 CPU cycles *(observed: IOS programs
+4000 for its 4 ms tick, and its reported uptime then matches emulated time.
+The original advanced counters by a count of memory accesses.)*
 
 The watchdog only logs by default; `--watchdog` makes it reset the board.
 
@@ -142,6 +188,12 @@ interfaces from this image)*
 
 Only a register stub: RDP at +0, RAP at +2, and CSR0 bits ORed in. INIT sets
 IDON. Nothing is transmitted or received, and no interrupt is raised.
+
+## 68030 instruction cache
+
+The emulator models the 256-byte I-cache (16 lines × 4 longwords, CACR
+EI/FI/CEI/CI/IBE), because code may rely on it. In practice the ROM and IOS
+keep it mostly disabled. The data cache is not modelled.
 
 ## Images
 

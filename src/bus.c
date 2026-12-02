@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "bus.h"
+#include "dev/flash.h"
 
 #define MAX_IO 16
 
@@ -9,8 +10,6 @@ static uint8_t  *ram;
 static uint32_t  ram_size, ram_mask, ram_limit;
 static uint8_t  *rom;
 static uint32_t  rom_size;
-static uint8_t  *flash;
-static uint32_t  flash_size;
 static io_region io[MAX_IO];
 static int       n_io;
 
@@ -43,7 +42,6 @@ void bus_set_ram_limit(uint32_t limit)
 }
 
 void bus_set_rom(uint8_t *data, uint32_t size)   { rom = data;   rom_size = size; }
-void bus_set_flash(uint8_t *data, uint32_t size) { flash = data; flash_size = size; }
 
 void bus_add_io(const io_region *r)
 {
@@ -124,7 +122,7 @@ static uint8_t mem_read8(enum region_kind k, uint32_t a)
     switch (k) {
     case R_RAM:   return ram[a & ram_mask];
     case R_ROM:   a -= ROM_BASE;   return a < rom_size ? rom[a] : 0;
-    case R_FLASH: a -= FLASH_BASE; return a < flash_size ? flash[a] : 0;
+    case R_FLASH: return flash_peek8(a - FLASH_BASE);
     default:      return 0;
     }
 }
@@ -150,6 +148,9 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
         f->addr = addr;
         return 0;
     }
+
+    if (k == R_FLASH && addr - FLASH_BASE + (uint32_t)size <= FLASH_WINDOW)
+        return flash_read(addr - FLASH_BASE, size);
 
     if (k == R_IO) {
         io_region *r = find_io(addr);
@@ -204,7 +205,7 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
         LOGD("bus", "write%d %08x to ROM %08x ignored", size * 8, val, addr);
         return;
     case R_FLASH:
-        LOGD("bus", "write%d %08x to flash %08x ignored", size * 8, val, addr);
+        flash_write(addr - FLASH_BASE, size, val);
         return;
     case R_EMPTY_RW:
     case R_EMPTY_RO:

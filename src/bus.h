@@ -9,7 +9,7 @@
  *   0x02008000-0x0200FFFF  bus error
  *   0x02010000-0x023FFFFF  on-board I/O (registered regions), rest reads 0
  *   0x02400000-0x02FFFFFF  bus error
- *   0x03000000-0x03FFFFFF  system flash (read-only here)
+ *   0x03000000-0x03FFFFFF  system flash (dev/flash.c)
  *   0x04000000-0x04FFFFFF  empty, reads 0
  *   0x05000000-0xFFFFFFFF  empty, reads 0, writes ignored
  */
@@ -51,7 +51,6 @@ uint8_t *bus_ram(void);
 uint32_t bus_ram_size(void);
 void     bus_set_ram_limit(uint32_t limit);   /* from system control reg 1 */
 void     bus_set_rom(uint8_t *data, uint32_t size);
-void     bus_set_flash(uint8_t *data, uint32_t size);
 
 void bus_add_io(const io_region *r);
 

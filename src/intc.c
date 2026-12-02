@@ -45,6 +45,8 @@ void intc_pulse(int level)
 /* Called by Musashi while it takes an interrupt. */
 int c2500_int_ack(int level)
 {
+    if (log_verbosity >= LOG_DEBUG + 1)
+        log_msg(LOG_DEBUG, "intc", "ack level %d at pc %08x", level, m68k_get_reg(NULL, M68K_REG_PC));
     if (level > 0 && level < 8 && pulses[level]) {
         pulses[level] = 0;
         update_cpu();
