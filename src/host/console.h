@@ -1,9 +1,15 @@
 /*
- * Host side of the router console: stdin/stdout.
- * When stdin is a terminal it is put in raw mode; Ctrl-] is the escape key:
+ * Host side of the router console.
+ *
+ * stdio backend (default): stdin/stdout. When stdin is a terminal it is put
+ * in raw mode and Ctrl-] is the escape key:
  *   Ctrl-] q   quit          Ctrl-] b   send BREAK
  *   Ctrl-] r   dump CPU registers
  *   Ctrl-] Ctrl-]  send a literal Ctrl-]
+ *
+ * telnet backend (--telnet PORT): one client at a time on 127.0.0.1:PORT,
+ * character mode with server echo. A telnet BREAK (IAC BRK) sends a BREAK.
+ * Output while nobody is connected is dropped.
  */
 #ifndef C2500_CONSOLE_H
 #define C2500_CONSOLE_H
@@ -13,7 +19,9 @@
 
 enum console_event { CONS_NONE, CONS_QUIT, CONS_BREAK, CONS_REGS };
 
-void console_init(void);
+/* telnet_port 0 = stdio. wait: block until a telnet client connects.
+ * Returns 0 on success. */
+int  console_init(int telnet_port, bool wait);
 void console_shutdown(void);
 bool console_is_raw(void);
 

@@ -18,7 +18,15 @@ sources, notes and debugging logs are in `legacy/`. The C version uses the
                --nvram nvram.bin --flash IOS/ios10.3.9.bin
 
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
-quits, `b` sends a BREAK, `r` dumps the CPU registers. Run `./c2500emu --help`
+quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
+`--telnet 2001` serves the console on `telnet 127.0.0.1 2001` (add
+`--telnet-wait` to start only once a client connects); stop the emulator
+with Ctrl-C. `--realtime` keeps emulated time in step with the wall clock;
+otherwise the emulator runs as fast as it can (about 15x real time).
+
+Debugging helpers: `--break ADDR`, `--watch ADDR[:LEN]` (log accesses with
+the PC), `--trace FILE`, and `--disasm`/`--dump` (after a run stops, e.g. at a
+breakpoint). Run `./c2500emu --help`
 for all options (cycle limits, `--until` for scripting, breakpoints,
 instruction trace).
 

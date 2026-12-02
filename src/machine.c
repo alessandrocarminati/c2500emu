@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <time.h>
 #include "machine.h"
 #include "bus.h"
@@ -27,6 +28,27 @@ static uint32_t  rom_size;
 static FILE     *trace_fp;
 static uint64_t  total_cycles;
 static struct timespec t_start;
+static volatile sig_atomic_t quit_requested;
+
+void machine_request_quit(void) { quit_requested = 1; }
+
+static double elapsed_host(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (double)(now.tv_sec - t_start.tv_sec) + (now.tv_nsec - t_start.tv_nsec) / 1e9;
+}
+
+/* Sleep while emulated time is ahead of the wall clock. */
+static void pace(void)
+{
+    double ahead = (double)total_cycles / CPU_HZ - elapsed_host();
+    if (ahead > 0.002) {
+        struct timespec ts = { .tv_sec = (time_t)ahead,
+                               .tv_nsec = (long)((ahead - (double)(time_t)ahead) * 1e9) };
+        nanosleep(&ts, NULL);
+    }
+}
 
 void machine_reset_devices(void)
 {
@@ -154,7 +176,13 @@ enum stop_reason machine_run(void)
         duart_advance((uint64_t)done);
         lance_step();
 
+        if (quit_requested) {
+            console_flush();
+            return STOP_QUIT;
+        }
         if (++slices % POLL_SLICES == 0) {
+            if (cfg.realtime)
+                pace();
             switch (console_poll()) {
             case CONS_QUIT:
                 return STOP_QUIT;

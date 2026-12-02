@@ -2,6 +2,7 @@
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <signal.h>
 #include <string.h>
 #include "bus.h"
 #include "cpu.h"
@@ -23,6 +24,11 @@ static void usage(FILE *fp)
 "      --save-nvram        write NVRAM changes back to FILE on exit\n"
 "  -c, --cookie FILE       32-byte X24C44 cookie (board id, serial, MAC)\n"
 "  -m, --ram MB            DRAM size: 4, 8 or 16 (default 8)\n"
+"\n"
+"Console:\n"
+"      --telnet PORT       console on telnet 127.0.0.1:PORT instead of stdio\n"
+"      --telnet-wait       with --telnet, wait for a client before starting\n"
+"      --realtime          do not run faster than real time\n"
 "\n"
 "Run control:\n"
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
@@ -49,6 +55,12 @@ static void usage(FILE *fp)
 "while waiting for --until, 3 CPU halted.\n", fp);
 }
 
+static void on_signal(int sig)
+{
+    (void)sig;
+    machine_request_quit();
+}
+
 static uint64_t parse_u64(const char *s, const char *what)
 {
     char *end;
@@ -63,7 +75,8 @@ static uint64_t parse_u64(const char *s, const char *what)
 int main(int argc, char **argv)
 {
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
-           OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP };
+           OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
+           OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME };
     static const struct option opts[] = {
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
@@ -83,6 +96,9 @@ int main(int argc, char **argv)
         { "trace",         required_argument, 0, 't' },
         { "disasm",        required_argument, 0, OPT_DISASM },
         { "dump",          required_argument, 0, OPT_DUMP },
+        { "telnet",        required_argument, 0, OPT_TELNET },
+        { "telnet-wait",   no_argument,       0, OPT_TELNET_WAIT },
+        { "realtime",      no_argument,       0, OPT_REALTIME },
         { "trace-start",   required_argument, 0, OPT_TRACE_START },
         { "log",           required_argument, 0, 'l' },
         { "verbose",       no_argument,       0, 'v' },
@@ -99,6 +115,8 @@ int main(int argc, char **argv)
     const char *log_path = NULL;
     const char *disasm = NULL;
     const char *dump = NULL;
+    int telnet_port = 0;
+    bool telnet_wait = false;
     int c;
 
     while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:vqh", opts, NULL)) != -1) {
@@ -141,6 +159,15 @@ int main(int argc, char **argv)
         case OPT_SAVE_FLASH:  cfg.save_flash = true; break;
         case OPT_DISASM:      disasm = optarg; break;
         case OPT_DUMP:        dump = optarg; break;
+        case OPT_TELNET:
+            telnet_port = (int)parse_u64(optarg, "port");
+            if (telnet_port < 1 || telnet_port > 65535) {
+                fprintf(stderr, "invalid telnet port\n");
+                return 1;
+            }
+            break;
+        case OPT_TELNET_WAIT: telnet_wait = true; break;
+        case OPT_REALTIME:    cfg.realtime = true; break;
         case OPT_MAX_CYCLES:  cfg.max_cycles = parse_u64(optarg, "cycle count"); break;
         case OPT_UNTIL:       cfg.until = optarg; break;
         case OPT_WATCHDOG:    cfg.watchdog_reset = true; break;
@@ -163,7 +190,14 @@ int main(int argc, char **argv)
     bool run_first = cfg.n_breakpoints || cfg.until || cfg.max_cycles;
     enum stop_reason why = STOP_QUIT;
     if (run_first || !(disasm || dump)) {
-        console_init();
+        struct sigaction sa = { .sa_handler = on_signal };
+        sigaction(SIGINT, &sa, NULL);
+        sigaction(SIGTERM, &sa, NULL);
+        if (console_init(telnet_port, telnet_wait) != 0) {
+            machine_shutdown();
+            log_close();
+            return 1;
+        }
         why = machine_run();
         console_shutdown();
         if (log_verbosity >= LOG_INFO || why == STOP_HALTED)

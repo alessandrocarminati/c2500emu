@@ -17,6 +17,7 @@ typedef struct machine_config {
     uint32_t    flash_mb;        /* 4 or 8 */
     bool        save_flash;      /* write flash back on exit */
     bool        watchdog_reset;
+    bool        realtime;        /* throttle to wall-clock speed */
     uint32_t    timer_cycles_per_tick;
 
     /* run control */
@@ -38,6 +39,9 @@ int  machine_init(const machine_config *cfg);   /* 0 on success */
 enum stop_reason machine_run(void);
 void machine_shutdown(void);
 void machine_report(enum stop_reason why);
+
+/* Ask the main loop to stop (async-signal-safe). */
+void machine_request_quit(void);
 
 /* Exact emulated time in CPU cycles, valid inside device handlers too. */
 uint64_t machine_cycles(void);
