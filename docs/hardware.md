@@ -1,0 +1,155 @@
+# Cisco 2500 hardware as modelled
+
+This collects what the original Delphi emulator (now in `legacy/`) worked out
+about the Cisco 2500 board, plus what the C port adds or changes. Every entry
+says where the knowledge comes from:
+
+- **legacy**: taken from the Pascal sources, behaviour not checked against
+  real hardware;
+- **observed**: confirmed by running the boot ROM or IOS in the C port;
+- **assumed**: chosen by the C port without a firm source.
+
+## CPU
+
+Motorola 68EC030 (68030 without MMU) at 20 MHz. All interrupts are
+autovectored (vector 24 + level). *(legacy; the IOS banner says "68030".)*
+
+The C port uses the Musashi core (`src/cpu/musashi`, local patches listed in
+`PATCHES.md` there).
+
+## Reset
+
+The original did not model a boot-ROM overlay at address 0. The initial SSP
+and PC are read from the first two longwords of the boot ROM
+(`0x01000000`, `0x01000004`), with SR = 0x2700. VBR starts at 0; the ROM
+sets it later. *(legacy; observed: the ROM boots this way)*
+
+## Address map
+
+| Range | Device | Notes |
+|---|---|---|
+| `00000000-00FFFFFF` | DRAM | Aliased modulo the installed size (4/8/16 MB). At or above the window programmed in system control reg 1, accesses bus-error: that is how the ROM sizes memory. *(legacy: write aliasing only; C port: reads alias too)* |
+| `01000000-01FFFFFF` | Boot ROM | Read-only; writes ignored. Reads beyond the image return 0. |
+| `02000000-02007FFF` | NVRAM, 32 KB | Configuration register at offset 2 (the GUI showed "confreg" from `0x02000002`). |
+| `02008000-0200FFFF` | — | Bus error. *(observed: the ROM probes `02008000` and expects a fault)* |
+| `02010000-023FFFFF` | On-board I/O | Registered devices below; other addresses read 0, writes ignored. |
+| `02400000-02FFFFFF` | — | Bus error. |
+| `03000000-03FFFFFF` | System flash | Holds the IOS image (starts with the `0xBAD00B1E` flash file header). Erased areas read 0xFF. The C port ignores writes; the original allowed them, which overwrote the image. |
+| `04000000-04FFFFFF` | — | Reads 0, writes ignored. |
+| `05000000-FFFFFFFF` | — | Reads 0, writes ignored. |
+
+Access widths: the C port builds 32-bit device accesses from two 16-bit ones.
+It builds 16-bit accesses on byte-only devices from two byte accesses, and
+byte accesses on word-only devices from the matching half of a word.
+The original did none of this. 32-bit accesses never reached a device, and
+other mismatched widths fell through to empty memory.
+
+### On-board I/O
+
+| Base | Size | Device | Widths |
+|---|---|---|---|
+| `02110000` | `0x0C` | System control registers | 16-bit (byte reads quirky, byte writes ignored) |
+| `02110040` | `0x21` | X24C44 "cookie" serial NOVRAM | 8-bit, control at `02110060` |
+| `02120040` | `0x40` | System timer / watchdog | 8-bit control, 16-bit counters |
+| `02120100` | `0x10` | SCN2681 DUART (console + aux) | 8-bit |
+| `02130000` | `0x06` | LANCE #0 (Ethernet0) | 16-bit |
+| `02130040` | `0x06` | LANCE #1 (Ethernet1) | 16-bit |
+
+## Interrupt levels
+
+| Level | Source | Kind |
+|---|---|---|
+| 7 (NMI) | system timer counters 1 and 2 | pulse *(legacy)* |
+| 5 | DUART | level: `ISR & IMR` *(legacy level; C port makes it level-sensitive)* |
+| 4 | LANCE | commented out in the original, not wired yet |
+
+The original had a single pending-interrupt slot, so a new request overwrote
+the previous one. The C port tracks each level separately.
+
+## System control registers (`02110000`)
+
+| Off | Reg | Behaviour |
+|---|---|---|
+| 0 | reg0 | Bit `0x0100` set on a bus error, and the register masked to `0x01FF`. A word read clears the high byte. Writing a value with bits `0x000C` both set loads `0xC200` and raises a bus error. *(legacy; observed: the boot ROM self-test does exactly this and checks for `0xC200`, see below)* |
+| 2 | reg1 | High byte always reads `0x03`. Bits `0x30` select the DRAM window: `00`=16 MB, `10`=4 MB, `20`=2 MB, `30`=8 MB. *(observed: the ROM writes `0x0035` for 8 MB)* |
+| 4 | reg2 | Labelled "reset" in the original GUI. *(observed: ROM writes `000F`, `0002`, `0000`)* |
+| 6 | reg3 | Interface interrupt status ("interfaces_int"). |
+| 8 | reg4 | Unknown. |
+| A | reg5 | `0x6F48` after reset. |
+
+A byte read at an even offset returns the **low** byte, at an odd offset the
+high byte. That is backwards for a 68k bus. It is kept from the original
+until it is checked.
+
+Boot ROM self-test (observed): the ROM does `ori.w #4,0x02110000` with bit
+`0x08` already set. It expects a bus error, then reads reg0 and compares it
+(masked) with `0xC200`. It prints "failed, SCR read … expected 0x0000C200"
+otherwise. The fault must therefore **not** set the bus-error status bit.
+
+## System timer (`02120040`)
+
+| Off | Width | Function |
+|---|---|---|
+| `0x00` | byte | Control. Bit `0x40` enables the watchdog. |
+| `0x10` | word | Counter 0 limit: watchdog. The ROM uses 16000 (16 ms). |
+| `0x20` | word | Counter 1 limit: one-shot, level 7 on expiry. The ROM uses 16384. |
+| `0x30` | word | Counter 2 limit: periodic, level 7 on expiry. IOS uses 4000 (4 ms system tick). |
+
+Reading a counter word returns its current count. Counters count up from 0
+and expire when count > limit. A limit of 0 disables the counter; a limit of
+1 expires without an interrupt. *(legacy, unverified: IOS 11.0 reports
+"Clock hardware returned bad residual", so the read-back semantics are
+probably wrong.)*
+
+**Clock:** 1 MHz, i.e. one tick every 20 CPU cycles *(observed: with this
+rate IOS 10.3's reported uptime matches emulated time; at 1 tick/cycle the
+console exec timeout fired within seconds)*. The original advanced the
+counters by a count of memory accesses.
+
+The watchdog only logs by default; `--watchdog` makes it reset the board.
+
+## SCN2681 DUART (`02120100`)
+
+The registers are on consecutive byte addresses 0–15, in the standard
+SCN2681 order (MR, SR/CSR, CR, RHR/THR, IPCR/ACR, ISR/IMR, CTU, CTL for
+channel A; the same at 8–B for channel B; then input port/OPCR and the
+start/stop counter commands). Channel A is the console, channel B the
+auxiliary port (not connected yet).
+
+The C port models a 3-byte receive FIFO and TxRDY following the transmitter
+enable. The ISR is computed from the live status, with a level-5 interrupt
+while `ISR & IMR`. The counter/timer runs from the 3.6864 MHz crystal.
+The original cleared the ISR on every instruction and only set TxRDY when
+the GUI thread fetched the byte.
+
+## X24C44 cookie (`02110040`)
+
+16 × 16-bit serial NOVRAM: board type, serial number, MAC address.
+`IOS/NVRAM.cookie.bin` is a 32-byte big-endian image.
+
+- `+0x00..0x1F` read `0xFF`.
+- `+0x20` control: bit 3 CE, bit 2 SK, bit 1 DI, bit 0 DO.
+- Commands are clocked in LSB-first, 8 bits. After masking with `0xE1`:
+  `0x81` STO, `0xA1` RCL, `0xC1` WRITE, `0xE1` READ. The address is
+  `(cmd >> 1) & 15`.
+- READ puts bit 0 on DO at once, then bits 1–15 on the following rising
+  edges.
+
+*(legacy; observed: IOS prints the serial number 01459324 and two Ethernet
+interfaces from this image)*
+
+## LANCE (`02130000`, `02130040`)
+
+Only a register stub: RDP at +0, RAP at +2, and CSR0 bits ORed in. INIT sets
+IDON. Nothing is transmitted or received, and no interrupt is raised.
+
+## Images
+
+- `IOS/BL.c2511.bin`: boot ROM 4.14(9.1) with RXBOOT 9.14(9), 1 MB + 16
+  bytes, **scrambled**: XOR with a key starting at `0xA7` and increasing by
+  `0x77` per byte. Detected automatically from the reset vectors.
+- `IOS/BL.c2514.bin`, `IOS/BL.Cusrom.bin`: plain ROM images (not tested yet).
+- `IOS/ios*.bin`: run-from-flash IOS images with the `0xBAD00B1E` header,
+  loaded at `0x03000000`.
+- `IOS/uclinux.c2500.bin`: uClinux, same header format (not tested yet).
+- `nvram.bin`: 32 KB NVRAM with a saved configuration (hostname `cisco1`).

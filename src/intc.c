@@ -1,0 +1,53 @@
+/* Interrupt routing, see intc.h. */
+#include "intc.h"
+#include "cpu/musashi/m68k.h"
+
+static uint32_t lines[8];     /* asserted level sources, bit per irq_source */
+static uint32_t pulses[8];    /* latched pulse requests per level */
+
+static void update_cpu(void)
+{
+    m68k_set_irq((unsigned int)intc_level());
+}
+
+void intc_reset(void)
+{
+    for (int i = 0; i < 8; i++)
+        lines[i] = pulses[i] = 0;
+    update_cpu();
+}
+
+int intc_level(void)
+{
+    for (int l = 7; l > 0; l--)
+        if (lines[l] || pulses[l])
+            return l;
+    return 0;
+}
+
+void intc_set_line(int level, enum irq_source src, bool asserted)
+{
+    uint32_t before = lines[level];
+    if (asserted)
+        lines[level] |= 1u << src;
+    else
+        lines[level] &= ~(1u << src);
+    if (lines[level] != before)
+        update_cpu();
+}
+
+void intc_pulse(int level)
+{
+    pulses[level]++;
+    update_cpu();
+}
+
+/* Called by Musashi while it takes an interrupt. */
+int c2500_int_ack(int level)
+{
+    if (level > 0 && level < 8 && pulses[level]) {
+        pulses[level] = 0;
+        update_cpu();
+    }
+    return M68K_INT_ACK_AUTOVECTOR;
+}

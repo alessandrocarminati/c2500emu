@@ -1,3 +1,5 @@
 *.~pas
 *.dcu
 
+build/
+c2500emu

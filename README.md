@@ -1,4 +1,52 @@
-# Cisco2500 emulator
+# Cisco 2500 emulator
 
-Cisco 2500 emulator in Delphi
+Emulates a Cisco 2500 series router (68EC030, 2681 DUART, X24C44 cookie,
+NVRAM, flash) well enough to run the boot ROM and IOS from the console.
 
+This is a C port of a Delphi emulator written around 2005. The original
+sources, notes and debugging logs are in `legacy/`. The C version uses the
+[Musashi](https://github.com/kstenerud/Musashi) 680x0 core.
+
+## Build
+
+    make            # builds ./c2500emu (C11, no dependencies)
+    make test       # boot regression tests (QUICK=1 skips the IOS boot)
+
+## Run
+
+    ./c2500emu --rom IOS/BL.c2511.bin --cookie IOS/NVRAM.cookie.bin \
+               --nvram nvram.bin --flash IOS/ios10.3.9.bin
+
+The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
+quits, `b` sends a BREAK, `r` dumps the CPU registers. Run `./c2500emu --help`
+for all options (cycle limits, `--until` for scripting, breakpoints,
+instruction trace).
+
+NVRAM changes are not written back unless `--save-nvram` is given.
+
+## Status
+
+- Boot ROM 4.14(9.1) passes its self-tests and boots its built-in RXBOOT.
+- IOS 10.3(9) boots from flash to a working `cisco1>` prompt.
+- IOS 11.0(9), 11.0(22a), 11.1(24), 11.2(16), 11.2(18), 11.3(1), 12.0(5) and
+  12.1(18) all boot to "Press RETURN to get started!" with 8 MB RAM.
+  11.0(22a) reports `%SYS-3-BADRESID` (timer read-back not right yet).
+- 16 MB RAM does not boot: the ROM tests "I/O memory" at `0x04000000`,
+  which is not modelled.
+- Ethernet (LANCE) is a register stub; serial interfaces are not emulated.
+- Flash is read-only and does not answer chip-ID commands, so IOS reports
+  "System flash initialization failed" but still runs from flash.
+
+`docs/hardware.md` describes the hardware as modelled, and where each piece
+of knowledge comes from.
+
+## Layout
+
+    src/            emulator sources
+      cpu/musashi/  vendored Musashi core (local patches in PATCHES.md)
+      dev/          board devices
+      host/         host console
+    docs/           hardware notes
+    tests/          boot regression tests
+    legacy/         original Delphi emulator and notes
+    IOS/            ROM, cookie and IOS images

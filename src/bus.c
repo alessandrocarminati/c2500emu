@@ -1,0 +1,244 @@
+/* Cisco 2500 address decoder. Layout documented in bus.h. */
+#include <stdlib.h>
+#include <string.h>
+#include "bus.h"
+
+#define MAX_IO 16
+
+static uint8_t  *ram;
+static uint32_t  ram_size, ram_mask, ram_limit;
+static uint8_t  *rom;
+static uint32_t  rom_size;
+static uint8_t  *flash;
+static uint32_t  flash_size;
+static io_region io[MAX_IO];
+static int       n_io;
+
+void bus_init(uint32_t size)
+{
+    ram = calloc(1, size);
+    if (!ram) {
+        LOGE("bus", "out of memory allocating %u bytes of RAM", size);
+        exit(1);
+    }
+    ram_size  = size;
+    ram_mask  = size - 1;
+    ram_limit = MB(16);
+}
+
+void bus_free(void)
+{
+    free(ram);
+    ram = NULL;
+}
+
+uint8_t *bus_ram(void)       { return ram; }
+uint32_t bus_ram_size(void)  { return ram_size; }
+
+void bus_set_ram_limit(uint32_t limit)
+{
+    if (limit != ram_limit)
+        LOGD("bus", "RAM window set to %u KB", limit >> 10);
+    ram_limit = limit;
+}
+
+void bus_set_rom(uint8_t *data, uint32_t size)   { rom = data;   rom_size = size; }
+void bus_set_flash(uint8_t *data, uint32_t size) { flash = data; flash_size = size; }
+
+void bus_add_io(const io_region *r)
+{
+    if (n_io == MAX_IO) {
+        LOGE("bus", "too many I/O regions");
+        exit(1);
+    }
+    io[n_io++] = *r;
+}
+
+static io_region *find_io(uint32_t addr)
+{
+    for (int i = 0; i < n_io; i++)
+        if (addr - io[i].base < io[i].size)
+            return &io[i];
+    return NULL;
+}
+
+/* ---- I/O width composition ----------------------------------------------- */
+
+static uint8_t io_read8(io_region *r, uint32_t off)
+{
+    if (r->read8)
+        return r->read8(r->opaque, off);
+    if (r->read16) {
+        uint16_t w = r->read16(r->opaque, off & ~1u);
+        return (off & 1) ? (uint8_t)w : (uint8_t)(w >> 8);
+    }
+    return 0;
+}
+
+static uint16_t io_read16(io_region *r, uint32_t off)
+{
+    if (r->read16)
+        return r->read16(r->opaque, off);
+    if (r->read8)
+        return (uint16_t)(r->read8(r->opaque, off) << 8 | r->read8(r->opaque, off + 1));
+    return 0;
+}
+
+static void io_write8(io_region *r, uint32_t off, uint8_t v)
+{
+    if (r->write8)
+        r->write8(r->opaque, off, v);
+    else
+        LOGD("bus", "byte write %02x to 16-bit-only %s+%x ignored", v, r->name, off);
+}
+
+static void io_write16(io_region *r, uint32_t off, uint16_t v)
+{
+    if (r->write16) {
+        r->write16(r->opaque, off, v);
+    } else if (r->write8) {
+        r->write8(r->opaque, off, (uint8_t)(v >> 8));
+        r->write8(r->opaque, off + 1, (uint8_t)v);
+    }
+}
+
+/* ---- decode -------------------------------------------------------------- */
+
+enum region_kind { R_RAM, R_ROM, R_FLASH, R_IO, R_EMPTY_RW, R_EMPTY_RO, R_FAULT };
+
+static enum region_kind classify(uint32_t a)
+{
+    if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
+    if (a < 0x02000000u) return R_ROM;
+    if (a < 0x02008000u) return R_IO;           /* NVRAM */
+    if (a < 0x02010000u) return R_FAULT;
+    if (a < 0x02400000u) return R_IO;
+    if (a < 0x03000000u) return R_FAULT;
+    if (a < 0x04000000u) return R_FLASH;
+    if (a < 0x05000000u) return R_EMPTY_RW;
+    return R_EMPTY_RO;
+}
+
+static uint8_t mem_read8(enum region_kind k, uint32_t a)
+{
+    switch (k) {
+    case R_RAM:   return ram[a & ram_mask];
+    case R_ROM:   a -= ROM_BASE;   return a < rom_size ? rom[a] : 0;
+    case R_FLASH: a -= FLASH_BASE; return a < flash_size ? flash[a] : 0;
+    default:      return 0;
+    }
+}
+
+uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
+{
+    enum region_kind k = classify(addr);
+
+    /* fast path: aligned RAM access fully inside the window */
+    if (k == R_RAM && addr + size <= ram_limit) {
+        const uint8_t *p = &ram[addr & ram_mask];
+        if ((addr & ram_mask) + size <= ram_size) {
+            switch (size) {
+            case 1: return p[0];
+            case 2: return be16(p);
+            default: return be32(p);
+            }
+        }
+    }
+
+    if (k == R_FAULT) {
+        f->faulted = true;
+        f->addr = addr;
+        return 0;
+    }
+
+    if (k == R_IO) {
+        io_region *r = find_io(addr);
+        if (!r) {
+            LOGD("bus", "read%d from unclaimed I/O %08x", size * 8, addr);
+            return 0;
+        }
+        uint32_t off = addr - r->base;
+        switch (size) {
+        case 1: return io_read8(r, off);
+        case 2: return io_read16(r, off);
+        default: return (uint32_t)io_read16(r, off) << 16 | io_read16(r, off + 2);
+        }
+    }
+
+    /* memory-backed, byte by byte (handles misalignment and region edges) */
+    uint32_t v = 0;
+    for (int i = 0; i < size; i++) {
+        uint32_t a = addr + (uint32_t)i;
+        enum region_kind ki = classify(a);
+        if (ki == R_FAULT) {
+            f->faulted = true;
+            f->addr = a;
+            return 0;
+        }
+        v = v << 8 | mem_read8(ki, a);
+    }
+    return v;
+}
+
+void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
+{
+    enum region_kind k = classify(addr);
+
+    switch (k) {
+    case R_RAM:
+        for (int i = 0; i < size; i++) {
+            uint32_t a = addr + (uint32_t)i;
+            if (a >= ram_limit) {
+                f->faulted = true;
+                f->addr = a;
+                return;
+            }
+            ram[a & ram_mask] = (uint8_t)(val >> (8 * (size - 1 - i)));
+        }
+        return;
+    case R_FAULT:
+        f->faulted = true;
+        f->addr = addr;
+        return;
+    case R_ROM:
+        LOGD("bus", "write%d %08x to ROM %08x ignored", size * 8, val, addr);
+        return;
+    case R_FLASH:
+        LOGD("bus", "write%d %08x to flash %08x ignored", size * 8, val, addr);
+        return;
+    case R_EMPTY_RW:
+    case R_EMPTY_RO:
+        return;
+    case R_IO: {
+        io_region *r = find_io(addr);
+        if (!r) {
+            LOGD("bus", "write%d %08x to unclaimed I/O %08x", size * 8, val, addr);
+            return;
+        }
+        uint32_t off = addr - r->base;
+        switch (size) {
+        case 1: io_write8(r, off, (uint8_t)val); break;
+        case 2: io_write16(r, off, (uint16_t)val); break;
+        default:
+            io_write16(r, off, (uint16_t)(val >> 16));
+            io_write16(r, off + 2, (uint16_t)val);
+            break;
+        }
+        return;
+    }
+    }
+}
+
+uint8_t bus_peek8(uint32_t addr)
+{
+    enum region_kind k = classify(addr);
+    if (k == R_IO) {
+        io_region *r = find_io(addr);
+        if (r && r->peek_mem)
+            return r->peek_mem[addr - r->base];
+        return 0xff;
+    }
+    if (k == R_FAULT)
+        return addr < 0x01000000u ? ram[addr & ram_mask] : 0xff;
+    return mem_read8(k, addr);
+}

@@ -1,0 +1,42 @@
+/* Cisco 2500 board: configuration, wiring and the main loop. */
+#ifndef C2500_MACHINE_H
+#define C2500_MACHINE_H
+
+#include "common.h"
+
+#define CPU_HZ 20000000u   /* 68EC030 at 20 MHz */
+
+typedef struct machine_config {
+    const char *rom_path;
+    const char *flash_path;      /* IOS image (flash contents), optional */
+    const char *nvram_path;      /* optional */
+    const char *cookie_path;     /* optional */
+    int         rom_scrambled;   /* -1 auto, 0 plain, 1 scrambled */
+    uint32_t    ram_mb;          /* 4, 8 or 16 */
+    bool        save_nvram;      /* write NVRAM back on exit */
+    bool        watchdog_reset;
+    uint32_t    timer_cycles_per_tick;
+
+    /* run control */
+    uint64_t    max_cycles;      /* 0 = unlimited */
+    const char *until;           /* stop when console output contains this */
+    const char *trace_path;
+    uint64_t    trace_start;     /* instruction number to start tracing at */
+    uint32_t    breakpoints[16];
+    int         n_breakpoints;
+} machine_config;
+
+enum stop_reason {
+    STOP_QUIT, STOP_MAX_CYCLES, STOP_UNTIL, STOP_BREAKPOINT, STOP_HALTED
+};
+
+int  machine_init(const machine_config *cfg);   /* 0 on success */
+enum stop_reason machine_run(void);
+void machine_shutdown(void);
+void machine_report(enum stop_reason why);
+
+/* Board reset: devices only (RESET instruction) or devices + CPU. */
+void machine_reset_devices(void);
+void machine_reset(void);
+
+#endif

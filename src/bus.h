@@ -1,0 +1,66 @@
+/*
+ * Cisco 2500 physical address space (see docs/hardware.md).
+ *
+ *   0x00000000-0x00FFFFFF  DRAM, aliased modulo the installed size; accesses
+ *                          at or above the size programmed in system control
+ *                          register 1 bus-error
+ *   0x01000000-0x01FFFFFF  boot ROM (read-only)
+ *   0x02000000-0x02007FFF  NVRAM (32 KB)
+ *   0x02008000-0x0200FFFF  bus error
+ *   0x02010000-0x023FFFFF  on-board I/O (registered regions), rest reads 0
+ *   0x02400000-0x02FFFFFF  bus error
+ *   0x03000000-0x03FFFFFF  system flash (read-only here)
+ *   0x04000000-0x04FFFFFF  empty, reads 0
+ *   0x05000000-0xFFFFFFFF  empty, reads 0, writes ignored
+ */
+#ifndef C2500_BUS_H
+#define C2500_BUS_H
+
+#include "common.h"
+
+#define ROM_BASE     0x01000000u
+#define NVRAM_BASE   0x02000000u
+#define FLASH_BASE   0x03000000u
+#define FLASH_WINDOW MB(16)
+
+/* I/O handlers. Offsets are relative to the region base. A region may leave
+ * the 8- or 16-bit handlers NULL; the bus then composes the access from the
+ * other width (big-endian). 32-bit accesses are always two 16-bit accesses. */
+typedef struct io_region {
+    const char *name;
+    uint32_t    base;
+    uint32_t    size;
+    void       *opaque;
+    uint8_t   (*read8)(void *opaque, uint32_t off);
+    void      (*write8)(void *opaque, uint32_t off, uint8_t val);
+    uint16_t  (*read16)(void *opaque, uint32_t off);
+    void      (*write16)(void *opaque, uint32_t off, uint16_t val);
+    const uint8_t *peek_mem;   /* optional backing store for bus_peek8() */
+} io_region;
+
+/* Result of a bus access that hit an invalid address. */
+typedef struct bus_fault {
+    bool     faulted;
+    uint32_t addr;
+} bus_fault;
+
+void bus_init(uint32_t ram_size);
+void bus_free(void);
+
+uint8_t *bus_ram(void);
+uint32_t bus_ram_size(void);
+void     bus_set_ram_limit(uint32_t limit);   /* from system control reg 1 */
+void     bus_set_rom(uint8_t *data, uint32_t size);
+void     bus_set_flash(uint8_t *data, uint32_t size);
+
+void bus_add_io(const io_region *r);
+
+/* Guest accesses (may have side effects on devices). size = 1, 2 or 4. */
+uint32_t bus_read(uint32_t addr, int size, bus_fault *f);
+void     bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f);
+
+/* Side-effect free read for the disassembler and debugger: memory-backed
+ * regions only, I/O reads as 0xFF. */
+uint8_t  bus_peek8(uint32_t addr);
+
+#endif
