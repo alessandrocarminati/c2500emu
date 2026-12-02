@@ -33,6 +33,11 @@ static void usage(FILE *fp)
 "      --telnet-wait       with --telnet, wait for a client before starting\n"
 "      --realtime          do not run faster than real time\n"
 "\n"
+"Network:\n"
+"      --eth0 SPEC, --eth1 SPEC   Ethernet backend: none (default, no cable),\n"
+"                          tap:NAME, or udp:LPORT:HOST:RPORT (one frame per\n"
+"                          datagram; point two emulators at each other)\n"
+"\n"
 "Run control:\n"
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
 "      --until TEXT        stop once the console prints TEXT (exit 0)\n"
@@ -84,7 +89,7 @@ int main(int argc, char **argv)
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
            OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME,
-           OPT_DEBUG, OPT_LOAD_STATE };
+           OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1 };
     static const struct option opts[] = {
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
@@ -108,6 +113,8 @@ int main(int argc, char **argv)
         { "telnet-wait",   no_argument,       0, OPT_TELNET_WAIT },
         { "realtime",      no_argument,       0, OPT_REALTIME },
         { "debug",         no_argument,       0, OPT_DEBUG },
+        { "eth0",          required_argument, 0, OPT_ETH0 },
+        { "eth1",          required_argument, 0, OPT_ETH1 },
         { "load-state",    required_argument, 0, OPT_LOAD_STATE },
         { "trace-start",   required_argument, 0, OPT_TRACE_START },
         { "log",           required_argument, 0, 'l' },
@@ -182,6 +189,8 @@ int main(int argc, char **argv)
         case OPT_TELNET_WAIT: telnet_wait = true; break;
         case OPT_REALTIME:    cfg.realtime = true; break;
         case OPT_DEBUG:       debug = true; break;
+        case OPT_ETH0:        cfg.eth[0] = optarg; break;
+        case OPT_ETH1:        cfg.eth[1] = optarg; break;
         case OPT_LOAD_STATE:  load_state = optarg; break;
         case OPT_MAX_CYCLES:  cfg.max_cycles = parse_u64(optarg, "cycle count"); break;
         case OPT_UNTIL:       cfg.until = optarg; break;

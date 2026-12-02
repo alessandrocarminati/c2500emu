@@ -245,6 +245,24 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
     }
 }
 
+static inline uint8_t *dma_ptr(uint32_t a)
+{
+    a &= 0xffffff;
+    return iomem ? &iomem[a & iomem_mask] : &ram[a & ram_mask];
+}
+
+uint8_t  bus_dma_read8(uint32_t a)             { return *dma_ptr(a); }
+void     bus_dma_write8(uint32_t a, uint8_t v) { *dma_ptr(a) = v; }
+uint16_t bus_dma_read16(uint32_t a)
+{
+    return (uint16_t)(*dma_ptr(a) << 8 | *dma_ptr(a + 1));
+}
+void bus_dma_write16(uint32_t a, uint16_t v)
+{
+    *dma_ptr(a) = (uint8_t)(v >> 8);
+    *dma_ptr(a + 1) = (uint8_t)v;
+}
+
 uint8_t bus_peek8(uint32_t addr)
 {
     enum region_kind k = classify(addr);

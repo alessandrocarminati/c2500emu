@@ -11,5 +11,7 @@ void cookie_init(void);
 void cookie_reset(void);
 int  cookie_load(const char *path);   /* 32-byte image, 0 on success */
 const io_region *cookie_region(void);
+/* Board type: first byte of the cookie (0x14 = dual Ethernet board). */
+uint8_t cookie_board_type(void);
 
 #endif

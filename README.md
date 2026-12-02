@@ -24,6 +24,19 @@ quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 with Ctrl-C. `--realtime` keeps emulated time in step with the wall clock;
 otherwise the emulator runs as fast as it can (about 15x real time).
 
+## Networking
+
+    --eth0 tap:tap0                 Linux TAP device (create it once with
+                                    `ip tuntap add dev tap0 mode tap user $USER`)
+    --eth0 udp:5000:127.0.0.1:5001  one frame per UDP datagram; run a second
+                                    emulator with udp:5001:127.0.0.1:5000 to
+                                    put both routers on the same segment
+
+Without `--eth0` the port has no cable. Give each instance its own cookie if
+they share a segment: the MAC address comes from cookie bytes 2-7.
+`tests/netpeer.py` is an end-to-end example (configures the router over a
+telnet console and pings both ways through the UDP backend).
+
 ## Debugging
 
 `Ctrl-] d` (or `--debug` at start-up, or hitting a breakpoint/watchpoint on a
@@ -62,7 +75,10 @@ NVRAM changes are not written back unless `--save-nvram` is given.
 - RAM: `-m 4`, `8` (default) or `16` MB; with 16 MB the board also has the
   separate 2 MB I/O memory (18 MB total, "16384K/2048K"). 12.x images do not
   boot in 4 MB.
-- Ethernet (LANCE) is a register stub; serial interfaces are not emulated.
+- Ethernet0 is a working LANCE: IOS 10.3 to 12.1 answer pings and ARP
+  through a TAP device or the UDP backend, and two emulators can be wired
+  together. Ethernet1 answers but is only wired up with `--eth1`
+  (unverified). Serial interfaces are not emulated.
 - Flash is four bit-reversed Intel 28F016SA chips; IOS identifies them and
   reports "8192K bytes of processor board System flash (Read ONLY)".
 

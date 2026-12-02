@@ -18,6 +18,7 @@
 #include "dev/sysctl.h"
 #include "dev/timer.h"
 #include "host/console.h"
+#include "host/net.h"
 #include "cpu/musashi/m68k.h"
 
 #define SLICE_CYCLES 1000     /* 50 us of emulated time at 20 MHz */
@@ -25,6 +26,7 @@
 
 static machine_config cfg;
 static uint8_t  *rom;
+static netdev   *nets[2];
 static uint32_t  rom_size;
 static FILE     *trace_fp;
 static uint64_t  total_cycles;
@@ -121,6 +123,16 @@ int machine_init(const machine_config *c)
     timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
     duart_init(CPU_HZ);
     lance_init();
+    /* Both LANCEs answer on the bus (the boot ROM probes 0x02130040
+     * unguarded), but with this cookie/ROM pair the firmware never expects an
+     * interrupt from the second one: it is only wired up with --eth1. */
+    for (int i = 0; i < 2; i++) {
+        nets[i] = net_open(cfg.eth[i]);
+        if (!nets[i])
+            return -1;
+        lance_attach(i, nets[i]);
+        LOGI("machine", "Ethernet%d: %s", i, net_describe(nets[i]));
+    }
 
     bus_add_io(nvram_region());
     bus_add_io(sysctl_region());
@@ -129,6 +141,10 @@ int machine_init(const machine_config *c)
     bus_add_io(duart_region());
     bus_add_io(lance_region(0));
     bus_add_io(lance_region(1));
+    lance_irq_enable(1, cfg.eth[1] != NULL);
+    if (cfg.eth[1] && cookie_board_type() != 0x14)
+        LOGW("machine", "--eth1 with a single-Ethernet cookie (type %02x, dual is 14): "
+             "the boot ROM and IOS will not service its interrupts", cookie_board_type());
 
     cpu_init();
     if (cfg.trace_path) {
@@ -189,6 +205,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
     if (poll_host && ++slices % POLL_SLICES == 0) {
         if (cfg.realtime)
             pace();
+        lance_poll_rx();
         switch (console_poll()) {
         case CONS_QUIT:
             return STOP_QUIT;
@@ -284,6 +301,10 @@ void machine_shutdown(void)
         fclose(trace_fp);
     free(rom);
     flash_free();
+    for (int i = 0; i < 2; i++) {
+        net_close(nets[i]);
+        nets[i] = NULL;
+    }
     bus_free();
 }
 

@@ -159,6 +159,7 @@ int cookie_load(const char *path)
 }
 
 const io_region *cookie_region(void) { return &region; }
+uint8_t cookie_board_type(void) { return (uint8_t)(c.stored[0] >> 8); }
 
 void cookie_state(state *s)
 {

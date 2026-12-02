@@ -7,9 +7,12 @@
  *               intc.irq($02), which reached the CPU as vector 2).
  *  off 2  reg1  control. High byte always reads 0x03. Bits 0x30 select the
  *               valid DRAM window: 00=16MB 10=4MB 20=2MB 30=8MB.
- *  off 4  reg2  "reset" (GUI label)
- *  off 6  reg3  interface interrupt status (shared with the interrupt
- *               controller's interfaces_int word in the original)
+ *  off 4  reg2  interface reset lines, one bit per interface slot, numbered
+ *               like reg3 (observed: the ROM pulses 0x000F before starting
+ *               IOS, IOS pulses Ethernet0's bit before initialising it)
+ *  off 6  reg3  interface interrupt status, read by the level 4 handler:
+ *               one bit per LANCE, see lance.c (live interrupt
+ *               state; the original only echoed the last written value)
  *  off 8  reg4  unknown
  *  off A  reg5  constant 0x6F48 after reset
  *
@@ -20,6 +23,7 @@
 #include "sysctl.h"
 #include "../cpu.h"
 #include "../intc.h"
+#include "lance.h"
 #include "../state.h"
 
 static uint16_t regs[6];
@@ -57,8 +61,8 @@ static uint16_t sysctl_read16(void *o, uint32_t off)
     uint16_t v = regs[idx];
     if (idx == 0)
         regs[0] &= 0x00ff;
-    if (idx == 3)
-        v = interfaces_int;
+    if (idx == 3)   /* interface interrupt status (see lance_irq_bit) */
+        v = (uint16_t)((interfaces_int & ~0x000f) | lance_irq_status());
     return v;
 }
 
@@ -71,6 +75,8 @@ static void sysctl_write16(void *o, uint32_t off, uint16_t v)
     regs[1] = (uint16_t)(0x0300 | (regs[1] & 0xff));
     if (idx == 3)
         interfaces_int = v;
+    if (idx == 2)
+        lance_reset_lines(v);
     update_status();
 }
 

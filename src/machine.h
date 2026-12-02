@@ -19,6 +19,7 @@ typedef struct machine_config {
     bool        watchdog_reset;
     bool        realtime;        /* throttle to wall-clock speed */
     uint32_t    timer_cycles_per_tick;
+    const char *eth[2];          /* network backend specs, NULL = none */
 
     /* run control */
     uint64_t    max_cycles;      /* 0 = unlimited */

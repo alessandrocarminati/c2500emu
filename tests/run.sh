@@ -75,5 +75,16 @@ if [ -e "$ROM" ] && [ -e "$COOKIE" ]; then
     rm -f "$snap"
 fi
 
+# Ethernet: ping both ways through the UDP backend (needs python3)
+if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios10.3.9.bin ]; then
+    if python3 -I tests/netpeer.py "$EMU" "$ROM" "$COOKIE" IOS/ios10.3.9.bin >/dev/null 2>&1; then
+        echo "PASS ethernet-ping"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ethernet-ping (run tests/netpeer.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+fi
+
 echo "passed $pass, failed $fail, skipped $skip"
 [ $fail -eq 0 ]

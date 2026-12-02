@@ -90,7 +90,7 @@ other mismatched widths fell through to empty memory.
 |---|---|---|
 | 7 (NMI) | system timer counters 1 and 2 | pulse *(legacy)* |
 | 5 | DUART | level: `ISR & IMR` *(legacy level; C port makes it level-sensitive)* |
-| 4 | LANCE | commented out in the original, not wired yet |
+| 4 | LANCEs (both), status in system control reg3 | level: `INTR && INEA` *(observed, see LANCE below)* |
 
 The original had a single pending-interrupt slot, so a new request overwrote
 the previous one. The C port tracks each level separately.
@@ -101,8 +101,8 @@ the previous one. The C port tracks each level separately.
 |---|---|---|
 | 0 | reg0 | Bit `0x0100` set on a bus error, and the register masked to `0x01FF`. A word read clears the high byte. Writing a value with bits `0x000C` both set loads `0xC200` and raises a bus error. *(legacy; observed: the boot ROM self-test does exactly this and checks for `0xC200`, see below)* |
 | 2 | reg1 | High byte always reads `0x03`. Bits `0x30` select the DRAM window: `00`=16 MB, `10`=4 MB, `20`=2 MB, `30`=8 MB. *(observed: the ROM writes `0x0035` for 8 MB)* |
-| 4 | reg2 | Labelled "reset" in the original GUI. *(observed: ROM writes `000F`, `0002`, `0000`)* |
-| 6 | reg3 | Interface interrupt status ("interfaces_int"). |
+| 4 | reg2 | Interface reset lines, one bit per interface slot, numbered like reg3. *(observed: the ROM pulses `000F`→`0000` just before starting IOS, which stops the LANCEs RXBOOT left running; IOS 12.1 pulses `0002` before initialising Ethernet0)* |
+| 6 | reg3 | Interface interrupt status, bits 0–3, read by the level 4 handler until it reads 0. *(observed)* |
 | 8 | reg4 | Unknown. |
 | A | reg5 | `0x6F48` after reset. |
 
@@ -186,8 +186,44 @@ interfaces from this image)*
 
 ## LANCE (`02130000`, `02130040`)
 
-Only a register stub: RDP at +0, RAP at +2, and CSR0 bits ORed in. INIT sets
-IDON. Nothing is transmitted or received, and no interrupt is raised.
+AMD Am7990: RDP at +0, RAP at +2. The chip model in `src/dev/lance.c`
+implements the init block, the receive and transmit descriptor rings
+(chained buffers), the address filter (physical, broadcast, LADRF hash,
+promiscuous), FCS on receive, internal loopback, and the CSR0 semantics.
+CSR0's INIT/STRT only act when they are not already set: drivers write CSR0
+back to acknowledge interrupts.
+
+Board wiring *(observed in the c2511 boot ROM and IOS 10.3(9)/12.1(18))*:
+
+- **DMA:** 24-bit addresses into I/O memory: plain DRAM addresses when I/O
+  memory is carved from main memory (the init block sits at `0x602390`
+  with 8 MB). With the separate 16 MB-board I/O memory the same 24-bit
+  addresses land in `0x04000000`; IOS then writes `0x04` into CSR2's upper
+  byte, which the chip ignores. CSR3 = `0x0004` (BSWP: buffers in 68k byte
+  order).
+- **Station address:** the PADR words carry the first byte in bits 7:0.
+  The resulting MAC is cookie bytes 2–7 for Ethernet0 (`0000.0c38.897e`)
+  and +1 for Ethernet1, matching IOS's "bia".
+- **Interrupts:** both chips are on level 4, and system control reg3 tells
+  them apart. IOS 10.3(9) (`0x03134b46`) picks the bit by board type
+  (cookie byte 0):
+  - type `0x14` (dual Ethernet): Ethernet0 → bit 0, Ethernet1 → bit 1;
+  - any other type (the cookie here is `0x02`): Ethernet0 → bit 1.
+
+  The c2511 ROM's handler for bit 1 is hard-wired to the chip at
+  `0x02130000`.
+- **Second LANCE:** it must answer on the bus, because the ROM probes
+  `0x02130040` without a bus-error guard. Its interrupt, however, has no
+  handler with this ROM/cookie pair (RXBOOT sends a frame on it). It is
+  therefore only wired up with `--eth1`. IOS still lists "2 Ethernet
+  interfaces". With a type-`0x14` cookie both ROMs in the repo hang, so a
+  real dual-Ethernet setup is unverified.
+- **Reset lines:** reg2 holds per-interface reset lines (see the system
+  control registers). Without them RXBOOT's still-running LANCE keeps
+  polling a descriptor ring that IOS later reuses as heap, and IOS 12.x
+  dies with `%SYS-3-BADFREEMAGIC`.
+- **No cable:** with the `none` backend a transmit completes with LCAR (loss
+  of carrier).
 
 ## 68030 instruction cache
 

@@ -59,6 +59,15 @@ void bus_add_io(const io_region *r);
 uint32_t bus_read(uint32_t addr, int size, bus_fault *f);
 void     bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f);
 
+/* LANCE DMA: 24-bit addresses into I/O memory. When I/O memory is carved
+ * out of main memory they are plain DRAM addresses; with the separate 2 MB
+ * I/O memory (16 MB boards) they land in it (IOS then writes 0x04 into CSR2's
+ * upper byte, which the chip ignores). */
+uint8_t  bus_dma_read8(uint32_t addr);
+void     bus_dma_write8(uint32_t addr, uint8_t v);
+uint16_t bus_dma_read16(uint32_t addr);
+void     bus_dma_write16(uint32_t addr, uint16_t v);
+
 /* Side-effect free read for the disassembler and debugger: memory-backed
  * regions only, I/O reads as 0xFF. */
 uint8_t  bus_peek8(uint32_t addr);
