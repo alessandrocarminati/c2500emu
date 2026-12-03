@@ -73,6 +73,95 @@ they share a segment: the MAC address comes from cookie bytes 2-7.
 `tests/netpeer.py` is an end-to-end example (configures the router over a
 telnet console and pings both ways through the UDP backend).
 
+## Switched Ethernet: udpswitch
+
+A `udp:` link joins exactly two endpoints. For a LAN of three or more
+routers, `make` also builds `udpswitch`, an Ethernet learning switch whose
+ports are UDP endpoints. Point every router's Ethernet at it:
+
+    ./udpswitch --listen 4000
+    ./c2500emu ... --nvram a.bin --mac 0000.0c00.0100 --eth0 udp:5001:127.0.0.1:4000
+    ./c2500emu ... --nvram b.bin --mac 0000.0c00.0200 --eth0 udp:5002:127.0.0.1:4000
+    ./c2500emu ... --nvram c.bin --mac 0000.0c00.0300 --eth0 udp:5003:127.0.0.1:4000
+
+Give each router its own `--mac` (IOS uses MAC+1 for Ethernet1, so keep
+them at least 2 apart) and its own NVRAM file. Ports are learned from the
+first frame a router sends; `--port NAME=HOST:PORT` declares one up front.
+Each `--listen [NAME=][HOST:]PORT` is a separate LAN, so one switch can
+serve several segments (e.g. a 2514's Ethernet0 and Ethernet1 on different
+ones). `--pcap lan.pcap` captures every frame for Wireshark or tcpdump,
+`--hub` floods everything, and `kill -USR1` (or Enter on its terminal)
+prints ports, counters and the MAC table. `udpswitch --help` lists the
+rest. HDLC and PPP serial links stay point to point on a direct `udp:`
+pair; Frame Relay goes through the switch, see below.
+
+## Frame Relay: udpswitch as the Frame Relay network
+
+With `--fr-config FILE`, `udpswitch` is also a Frame Relay switch (the DCE,
+i.e. the carrier's network) for serial ports running `encapsulation
+frame-relay`. It answers LMI (Cisco, ANSI Annex D, Q.933 Annex A, or
+whichever the router speaks) and forwards frames over PVCs between (port,
+DLCI) pairs, rewriting the DLCI. Each router serial port gets its own
+switch port, i.e. its own UDP port, because DLCIs are local to an interface.
+
+A triangle of three routers, `fr.conf`:
+
+    # port NAME  LISTEN [ROUTER-ADDRESS] [LMI: auto|cisco|ansi|q933|none]
+    port R1 127.0.0.1:7001
+    port R2 127.0.0.1:7002
+    port R3 127.0.0.1:7003  ansi
+
+    # pvc NAME DLCI  NAME DLCI      (DLCI 16-1007, local to each port)
+    pvc R1 102  R2 201
+    pvc R1 103  R3 301
+    pvc R2 203  R3 302
+
+Start the switch, then point each router's serial port at its switch port:
+
+    ./udpswitch --fr-config fr.conf -v
+    ./c2500emu ... --nvram r1.bin --mac 0000.0c00.0100 --serial0 udp:6001:127.0.0.1:7001
+    ./c2500emu ... --nvram r2.bin --mac 0000.0c00.0200 --serial0 udp:6002:127.0.0.1:7002
+    ./c2500emu ... --nvram r3.bin --mac 0000.0c00.0300 --serial0 udp:6003:127.0.0.1:7003
+
+On each router (R1 shown), a multipoint interface with Inverse ARP is
+all it takes:
+
+    interface Serial0
+     ip address 10.5.5.1 255.255.255.0
+     encapsulation frame-relay
+     no shutdown
+
+The LMI type follows IOS's autosense; set it explicitly with `frame-relay
+lmi-type cisco|ansi|q933a` to match a port that is not `auto`. Then
+`show frame-relay lmi`, `show frame-relay pvc` (ACTIVE) and `show
+frame-relay map` (dynamic entries from Inverse ARP) work as on a real
+network. Point-to-point subinterfaces need nothing special from the switch
+either (not covered by the tests yet):
+
+    interface Serial0.102 point-to-point
+     ip address 10.6.12.1 255.255.255.252
+     frame-relay interface-dlci 102
+
+Notes:
+
+- The router address is learned from the first datagram; give it in the
+  `port` line (`port R1 7001 127.0.0.1:6001`) to fix it, or use `-` as a
+  placeholder before an LMI type.
+- A PVC is ACTIVE while the routers at both ends are polling LMI. A router
+  that stops (powered off, or `link serial0 none` in its monitor) makes its
+  PVCs INACTIVE at the far ends after `--fr-timeout` seconds (default 30)
+  plus one LMI poll. New PVCs are reported with the NEW bit.
+- `lmi none` is for routers with `no keepalive`: no LMI, the PVC counts as
+  up once the router is known (by its first frame, or the address given).
+- `kill -HUP` re-reads the file: PVCs can be added or removed while the
+  routers run. A bad file is reported and the running configuration kept.
+- `kill -USR1` (or Enter) also lists Frame Relay ports (LMI type, polls,
+  frames, drops) and PVCs (state, frames each way). `--fr-pcap fr.pcap`
+  captures frames for Wireshark (link type Frame Relay).
+- Ethernet `--listen` segments and Frame Relay can run in the same process.
+- Payload is not parsed: Cisco and IETF encapsulations both pass, but both
+  ends of a PVC must use the same one, as on a real network.
+
 ## Debugging
 
 `Ctrl-] d` (or `--debug` at start-up, or hitting a breakpoint/watchpoint on a

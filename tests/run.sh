@@ -129,6 +129,40 @@ if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios10.3.9.bin ];
     fi
 fi
 
+# udpswitch: frame forwarding with Python stand-ins, then three routers on it
+if command -v python3 >/dev/null && [ -x ./udpswitch ]; then
+    if python3 -I tests/udpswitch_unit.py ./udpswitch >/dev/null 2>&1; then
+        echo "PASS udpswitch-unit"
+        pass=$((pass + 1))
+    else
+        echo "FAIL udpswitch-unit (run tests/udpswitch_unit.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+    if python3 -I tests/udpswitch_fr_unit.py ./udpswitch >/dev/null 2>&1; then
+        echo "PASS udpswitch-fr-unit"
+        pass=$((pass + 1))
+    else
+        echo "FAIL udpswitch-fr-unit (run tests/udpswitch_fr_unit.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+    if [ -z "$QUICK" ] && [ -e IOS/ios10.3.9.bin ]; then
+        if python3 -I tests/switch3.py "$EMU" ./udpswitch "$ROM" IOS/ios10.3.9.bin >/dev/null 2>&1; then
+            echo "PASS switch3"
+            pass=$((pass + 1))
+        else
+            echo "FAIL switch3 (run tests/switch3.py by hand for details)"
+            fail=$((fail + 1))
+        fi
+        if python3 -I tests/framerelay.py "$EMU" ./udpswitch "$ROM" IOS/ios10.3.9.bin >/dev/null 2>&1; then
+            echo "PASS framerelay"
+            pass=$((pass + 1))
+        else
+            echo "FAIL framerelay (run tests/framerelay.py by hand for details)"
+            fail=$((fail + 1))
+        fi
+    fi
+fi
+
 # Cable hot-plug from the monitor (Ctrl-] d, link serial0 ...)
 if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios10.3.9.bin ]; then
     if python3 -I tests/hotplug.py "$EMU" "$ROM" "$COOKIE" IOS/ios10.3.9.bin >/dev/null 2>&1; then

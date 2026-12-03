@@ -1,6 +1,8 @@
 # Plan: `udpswitch`, an Ethernet switch for UDP links
 
-Status: **plan only.**
+Status: **Ethernet implemented** (`tools/udpswitch.c`): steps 1-3 and pcap.
+Frame Relay implemented too (see its section). Not yet: the `tap:` port
+(step 4), impairment (step 5).
 
 ## Problem
 
@@ -126,7 +128,16 @@ Frame Relay is the exception, see below.
 
 # Frame Relay switching
 
-Status: **plan only.** The constants follow the Cisco/ANSI/Q.933 LMI formats; the DCE
+Status: **implemented** in `tools/udpswitch.c` (steps 1-3 below and the
+pcap part of step 4; congestion/CIR not done). Usage is in the README.
+Differences from this plan: `auto` answers every enquiry in its own type
+instead of locking onto the first one (IOS autosense sends all three in
+one burst, and keeps the type whose reply carries its latest sequence
+number), and a PVC status change makes the next STATUS a full report, as
+IOS's DCE does. Tested by `tests/udpswitch_fr_unit.py` (byte level) and
+`tests/framerelay.py` (three IOS routers, Cisco/ANSI/Q.933, cable pull).
+
+The constants follow the Cisco/ANSI/Q.933 LMI formats; the DCE
 behaviour mirrors an IOS Frame Relay switch.
 
 ## Goal

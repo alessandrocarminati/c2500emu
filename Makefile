@@ -17,7 +17,7 @@ APP_OBJ := $(APP_SRC:src/%.c=$(BUILD)/%.o)
 M68K_OBJ := $(BUILD)/m68k/m68kcpu.o $(BUILD)/m68k/m68kdasm.o $(BUILD)/m68k/m68kops.o \
             $(BUILD)/m68k/softfloat.o
 
-all: c2500emu
+all: c2500emu udpswitch
 
 c2500emu: $(APP_OBJ) $(M68K_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
@@ -50,11 +50,15 @@ $(BUILD)/m68k/softfloat.o: $(MUSASHI)/softfloat/softfloat.c
 	$(CC) $(M68K_CFLAGS) -c -o $@ $<
 
 # ---- tests ------------------------------------------------------------------
-test: c2500emu
+# Stand-alone tools: no emulator code, no dependencies.
+udpswitch: tools/udpswitch.c
+	$(CC) $(CFLAGS) $(WARN) -o $@ $<
+
+test: c2500emu udpswitch
 	tests/run.sh
 
 clean:
-	rm -rf $(BUILD) c2500emu
+	rm -rf $(BUILD) c2500emu udpswitch
 
 .PHONY: all test clean
 -include $(APP_OBJ:.o=.d)
