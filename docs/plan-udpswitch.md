@@ -56,8 +56,14 @@ UDP port simply reappears.
 **Segments.** One process can run several independent LANs. Each
 `--listen` socket is its own broadcast domain (`--listen 4000
 --listen 4001` = two switches), so Ethernet0 and Ethernet1 of a 2514 can
-sit on different LANs without a second process. VLAN tagging is out of
-scope.
+sit on different LANs without a second process.
+
+**VLANs** (implemented): `vlan ID LISTEN [NAME]` lines of the config file
+are segments with a VLAN ID, i.e. access-port VLANs, one UDP port each,
+reloadable on SIGHUP together with Frame Relay. 802.1Q tagging (trunk
+ports to another switch or a host) is not done: the 2500's Ethernet
+interfaces do not run dot1Q subinterfaces, so the only user would be a
+trunk between switches.
 
 **Bridging to the host (optional).** `--port host=tap:tap0` attaches a TAP
 device as one more switch port. One TAP device then gives every router on

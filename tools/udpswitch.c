@@ -47,6 +47,9 @@
 #define MIN_FRAME   14
 
 struct seg {
+    bool     used;
+    bool     from_config;     /* a "vlan" line of the config file (else --listen) */
+    int      vlan;            /* VLAN ID, 0 for --listen segments */
     char     name[32];
     char     addr_text[64];
     int      fd;
@@ -54,7 +57,7 @@ struct seg {
 };
 
 struct port {
-    bool     used, is_static;
+    bool     used, is_static, from_config;
     int      seg;
     char     name[32];
     struct sockaddr_storage addr;
@@ -72,7 +75,7 @@ struct mac {
 };
 
 static struct seg  segs[MAX_SEGS];
-static int         n_segs;
+static int         n_segs;          /* slots in use or once used; check .used */
 static struct port ports[MAX_PORTS];
 static struct mac  macs[MAX_MACS];
 
@@ -204,7 +207,7 @@ static void add_segment(const char *arg)
         snprintf(s->name, sizeof s->name, "seg%d", n_segs);
     }
     for (int i = 0; i < n_segs; i++)
-        if (!strcmp(segs[i].name, s->name))
+        if (segs[i].used && !strcmp(segs[i].name, s->name))
             die("segment name %s used twice", s->name);
     struct sockaddr_storage a;
     socklen_t alen;
@@ -213,13 +216,14 @@ static void add_segment(const char *arg)
     if (s->fd < 0 || bind(s->fd, (struct sockaddr *)&a, alen) < 0)
         die("cannot listen on %s: %s", arg, strerror(errno));
     snprintf(s->addr_text, sizeof s->addr_text, "%s", addr_str(&a));
+    s->used = true;
     n_segs++;
 }
 
 static int find_segment(const char *name)
 {
     for (int i = 0; i < n_segs; i++)
-        if (!strcmp(segs[i].name, name))
+        if (segs[i].used && !strcmp(segs[i].name, name))
             return i;
     die("unknown segment %s (define it with --listen %s=...)", name, name);
     return -1;
@@ -732,11 +736,13 @@ static void fr_housekeeping(double now)
     fr_update_pvcs(now);
 }
 
-/* ---- Frame Relay config file ----------------------------------------------------- */
+/* ---- config file: Ethernet VLANs and Frame Relay --------------------------------- */
 
 /*
- *   port NAME [HOST:]PORT [PEER-HOST:PORT] [auto|cisco|ansi|q933|none]
- *   pvc  NAME DLCI NAME DLCI
+ *   vlan      ID [HOST:]PORT [NAME]          Ethernet VLAN: a segment on its own port
+ *   vlan-port ID NAME HOST:PORT              a router declared in a VLAN up front
+ *   port      NAME [HOST:]PORT [PEER-HOST:PORT] [auto|cisco|ansi|q933|none]
+ *   pvc       NAME DLCI NAME DLCI            (port and pvc: Frame Relay)
  *
  * Parsed into new tables, so that a bad file at SIGHUP leaves the running
  * configuration alone. Sockets of ports whose listen address is unchanged
@@ -745,6 +751,12 @@ static void fr_housekeeping(double now)
  */
 static struct frport new_frports[MAX_FR_PORTS];
 static struct pvc    new_pvcs[MAX_PVCS];
+
+struct vlan_cfg  { int id; char name[32], listen_text[64]; };
+struct vport_cfg { int vlan; char name[32]; struct sockaddr_storage addr; socklen_t alen; };
+static struct vlan_cfg  new_vlans[MAX_SEGS];
+static struct vport_cfg new_vports[MAX_PORTS];
+static int n_new_vlans, n_new_vports;
 
 static int lmi_by_name(const char *s)
 {
@@ -773,11 +785,15 @@ static bool fr_parse(const char *path, char *err, size_t errlen)
     }
     memset(new_frports, 0, sizeof new_frports);
     memset(new_pvcs, 0, sizeof new_pvcs);
+    memset(new_vlans, 0, sizeof new_vlans);
+    memset(new_vports, 0, sizeof new_vports);
+    n_new_vlans = n_new_vports = 0;
     int np = 0, nv = 0, lineno = 0;
     char line[512], e[200], re[200];
     bool ok = true;
 #define FAIL(...) do { snprintf(e, sizeof e, __VA_ARGS__); \
-                       snprintf(err, errlen, "%s:%d: %s", path, lineno, e); \
+                       if (lineno) snprintf(err, errlen, "%s:%d: %s", path, lineno, e); \
+                       else snprintf(err, errlen, "%s: %s", path, e); \
                        ok = false; goto out; } while (0)
     while (fgets(line, sizeof line, fp)) {
         lineno++;
@@ -790,7 +806,59 @@ static bool fr_parse(const char *path, char *err, size_t errlen)
             tok[nt++] = t;
         if (!nt)
             continue;
-        if (!strcmp(tok[0], "port")) {
+        if (!strcmp(tok[0], "vlan")) {
+            if (nt < 3 || nt > 4)
+                FAIL("expected: vlan ID LISTEN [NAME]");
+            char *end;
+            long id = strtol(tok[1], &end, 10);
+            if (*end || id < 1 || id > 4094)
+                FAIL("VLAN ID %s out of range (1-4094)", tok[1]);
+            int n_cmdline = 0;
+            for (int i = 0; i < n_segs; i++)
+                n_cmdline += segs[i].used && !segs[i].from_config;
+            if (n_new_vlans + n_cmdline >= MAX_SEGS)
+                FAIL("too many segments and VLANs (max %d)", MAX_SEGS);
+            struct vlan_cfg *v = &new_vlans[n_new_vlans];
+            v->id = (int)id;
+            if (nt == 4)
+                snprintf(v->name, sizeof v->name, "%s", tok[3]);
+            else
+                snprintf(v->name, sizeof v->name, "vlan%ld", id);
+            struct sockaddr_storage la;
+            socklen_t llen;
+            if (!resolve_try(tok[2], &la, &llen, true, re, sizeof re))
+                FAIL("%s", re);
+            snprintf(v->listen_text, sizeof v->listen_text, "%s", addr_str(&la));
+            for (int i = 0; i < n_new_vlans; i++) {
+                if (new_vlans[i].id == v->id)
+                    FAIL("VLAN %d defined twice", v->id);
+                if (!strcmp(new_vlans[i].name, v->name))
+                    FAIL("VLAN name %s used twice", v->name);
+            }
+            for (int i = 0; i < n_segs; i++)
+                if (segs[i].used && !segs[i].from_config && !strcmp(segs[i].name, v->name))
+                    FAIL("VLAN name %s is also a --listen segment", v->name);
+            n_new_vlans++;
+        } else if (!strcmp(tok[0], "vlan-port")) {
+            if (nt != 4)
+                FAIL("expected: vlan-port VLAN-ID NAME HOST:PORT");
+            if (n_new_vports == MAX_PORTS)
+                FAIL("too many ports");
+            struct vport_cfg *vp = &new_vports[n_new_vports];
+            vp->vlan = atoi(tok[1]);
+            bool found = false;
+            for (int i = 0; i < n_new_vlans; i++)
+                found |= new_vlans[i].id == vp->vlan;
+            if (!found)
+                FAIL("unknown VLAN %s (define it with a vlan line first)", tok[1]);
+            snprintf(vp->name, sizeof vp->name, "%s", tok[2]);
+            if (!resolve_try(tok[3], &vp->addr, &vp->alen, false, re, sizeof re))
+                FAIL("%s", re);
+            for (int i = 0; i < n_new_vports; i++)
+                if (new_vports[i].vlan == vp->vlan && !strcmp(new_vports[i].name, vp->name))
+                    FAIL("port %s defined twice in VLAN %d", vp->name, vp->vlan);
+            n_new_vports++;
+        } else if (!strcmp(tok[0], "port")) {
             if (nt < 3 || nt > 5)
                 FAIL("expected: port NAME LISTEN [PEER] [LMI-TYPE]");
             if (np == MAX_FR_PORTS)
@@ -852,8 +920,32 @@ static bool fr_parse(const char *path, char *err, size_t errlen)
             v->isnew[0] = v->isnew[1] = true;
             nv++;
         } else {
-            FAIL("unknown keyword %s (port or pvc)", tok[0]);
+            FAIL("unknown keyword %s (vlan, vlan-port, port or pvc)", tok[0]);
         }
+    }
+    /* every service needs a UDP port of its own */
+    lineno = 0;
+    for (int i = 0; i < n_new_vlans; i++) {
+        const char *a = new_vlans[i].listen_text;
+        for (int j = 0; j < MAX_FR_PORTS; j++)
+            if (new_frports[j].used && !strcmp(new_frports[j].listen_text, a))
+                FAIL("VLAN %d and Frame Relay port %s both listen on %s", new_vlans[i].id,
+                     new_frports[j].name, a);
+        for (int j = i + 1; j < n_new_vlans; j++)
+            if (!strcmp(new_vlans[j].listen_text, a))
+                FAIL("VLANs %d and %d both listen on %s", new_vlans[i].id, new_vlans[j].id, a);
+    }
+    for (int s = 0; s < n_segs; s++) {
+        if (!segs[s].used || segs[s].from_config)
+            continue;
+        for (int i = 0; i < n_new_vlans; i++)
+            if (!strcmp(new_vlans[i].listen_text, segs[s].addr_text))
+                FAIL("VLAN %d listens on %s, as --listen %s does", new_vlans[i].id,
+                     segs[s].addr_text, segs[s].name);
+        for (int j = 0; j < MAX_FR_PORTS; j++)
+            if (new_frports[j].used && !strcmp(new_frports[j].listen_text, segs[s].addr_text))
+                FAIL("Frame Relay port %s listens on %s, as --listen %s does",
+                     new_frports[j].name, segs[s].addr_text, segs[s].name);
     }
 #undef FAIL
 out:
@@ -861,46 +953,125 @@ out:
     return ok;
 }
 
-/* Load (at start) or reload (SIGHUP) the config file. */
-static bool fr_load(bool startup)
+/* Sockets of the running configuration that the new one does not keep:
+ * a listen address that moves between a VLAN and a Frame Relay port (or
+ * between two Frame Relay ports) hands its socket over instead of failing
+ * to bind while the old socket is still open. */
+static bool fr_kept[MAX_FR_PORTS], seg_kept[MAX_SEGS], fr_taken[MAX_FR_PORTS], seg_taken[MAX_SEGS];
+
+static int take_socket(const char *listen_text)
 {
-    char err[300];
+    for (int o = 0; o < MAX_FR_PORTS; o++)
+        if (frports[o].used && !fr_kept[o] && !fr_taken[o] &&
+            !strcmp(frports[o].listen_text, listen_text)) {
+            fr_taken[o] = true;
+            return frports[o].fd;
+        }
+    for (int s = 0; s < n_segs; s++)
+        if (segs[s].used && segs[s].from_config && !seg_kept[s] && !seg_taken[s] &&
+            !strcmp(segs[s].addr_text, listen_text)) {
+            seg_taken[s] = true;
+            return segs[s].fd;
+        }
+    return -1;
+}
+
+/* a socket bound to listen_text: handed over, or new (*fresh); -1 on error */
+static int open_listen(const char *listen_text, bool *fresh, char *err, size_t errlen)
+{
+    int fd = take_socket(listen_text);
+    *fresh = fd < 0;
+    if (fd >= 0)
+        return fd;
+    struct sockaddr_storage la;
+    socklen_t llen;
+    if (!resolve_try(listen_text, &la, &llen, true, err, errlen))
+        return -1;
+    fd = socket(la.ss_family, SOCK_DGRAM, 0);
+    if (fd < 0 || bind(fd, (struct sockaddr *)&la, llen) < 0) {
+        snprintf(err, errlen, "cannot listen on %s: %s", listen_text, strerror(errno));
+        if (fd >= 0)
+            close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Load (at start) or reload (SIGHUP) the config file. */
+static bool config_load(bool startup)
+{
+    char err[300], e[200];
     if (!fr_parse(fr_config_path, err, sizeof err)) {
         if (startup)
             die("%s", err);
         fprintf(stderr, "udpswitch: reload failed, keeping the old configuration: %s\n", err);
         return false;
     }
-    int reuse[MAX_FR_PORTS];          /* new port -> old port with the same socket */
-    bool kept[MAX_FR_PORTS] = { false };
+    memset(fr_kept, 0, sizeof fr_kept);
+    memset(seg_kept, 0, sizeof seg_kept);
+    memset(fr_taken, 0, sizeof fr_taken);
+    memset(seg_taken, 0, sizeof seg_taken);
+
+    /* match by listen address: those keep their socket and state */
+    int reuse[MAX_FR_PORTS];          /* new FR port -> old FR port */
+    int vreuse[MAX_SEGS];             /* new VLAN -> old config segment */
+    int vfd[MAX_SEGS];
+    bool fr_fresh[MAX_FR_PORTS] = { false }, v_fresh[MAX_SEGS] = { false };
     for (int i = 0; i < MAX_FR_PORTS; i++) {
-        struct frport *n = &new_frports[i];
         reuse[i] = -1;
-        if (!n->used)
+        if (!new_frports[i].used)
             continue;
         for (int o = 0; o < MAX_FR_PORTS; o++)
-            if (frports[o].used && !strcmp(frports[o].listen_text, n->listen_text)) {
+            if (frports[o].used && !strcmp(frports[o].listen_text, new_frports[i].listen_text)) {
                 reuse[i] = o;
-                kept[o] = true;
+                fr_kept[o] = true;
             }
-        if (reuse[i] >= 0)
+    }
+    for (int i = 0; i < n_new_vlans; i++) {
+        vreuse[i] = -1;
+        vfd[i] = -1;
+        for (int o = 0; o < n_segs; o++)
+            if (segs[o].used && segs[o].from_config &&
+                !strcmp(segs[o].addr_text, new_vlans[i].listen_text)) {
+                vreuse[i] = o;
+                seg_kept[o] = true;
+                vfd[i] = segs[o].fd;
+            }
+    }
+    /* sockets for the new services; on failure nothing changes */
+    bool failed = false;
+    for (int i = 0; i < MAX_FR_PORTS && !failed; i++) {
+        struct frport *n = &new_frports[i];
+        if (!n->used || reuse[i] >= 0)
             continue;
-        struct sockaddr_storage la;
-        socklen_t llen;
-        resolve_try(n->listen_text, &la, &llen, true, err, sizeof err);
-        n->fd = socket(la.ss_family, SOCK_DGRAM, 0);
-        if (n->fd < 0 || bind(n->fd, (struct sockaddr *)&la, llen) < 0) {
-            snprintf(err, sizeof err, "port %s: cannot listen on %s: %s", n->name,
-                     n->listen_text, strerror(errno));
-            for (int j = 0; j <= i; j++)
-                if (new_frports[j].used && reuse[j] < 0 && new_frports[j].fd >= 0)
-                    close(new_frports[j].fd);
-            if (startup)
-                die("%s", err);
-            fprintf(stderr, "udpswitch: reload failed, keeping the old configuration: %s\n", err);
-            return false;
+        n->fd = open_listen(n->listen_text, &fr_fresh[i], e, sizeof e);
+        if (n->fd < 0) {
+            snprintf(err, sizeof err, "Frame Relay port %s: %s", n->name, e);
+            failed = true;
         }
     }
+    for (int i = 0; i < n_new_vlans && !failed; i++) {
+        if (vreuse[i] >= 0)
+            continue;
+        vfd[i] = open_listen(new_vlans[i].listen_text, &v_fresh[i], e, sizeof e);
+        if (vfd[i] < 0) {
+            snprintf(err, sizeof err, "VLAN %d: %s", new_vlans[i].id, e);
+            failed = true;
+        }
+    }
+    if (failed) {
+        for (int i = 0; i < MAX_FR_PORTS; i++)
+            if (fr_fresh[i] && new_frports[i].fd >= 0)
+                close(new_frports[i].fd);
+        for (int i = 0; i < n_new_vlans; i++)
+            if (v_fresh[i] && vfd[i] >= 0)
+                close(vfd[i]);
+        if (startup)
+            die("%s", err);
+        fprintf(stderr, "udpswitch: reload failed, keeping the old configuration: %s\n", err);
+        return false;
+    }
+
     /* carry state over from the old ports */
     for (int i = 0; i < MAX_FR_PORTS; i++) {
         struct frport *n = &new_frports[i];
@@ -950,18 +1121,90 @@ static bool fr_load(bool startup)
         }
     }
     for (int o = 0; o < MAX_FR_PORTS; o++)
-        if (frports[o].used && !kept[o]) {
+        if (frports[o].used && !fr_kept[o]) {
             logv(1, "fr: port %s removed", frports[o].name);
-            close(frports[o].fd);
+            if (!fr_taken[o])
+                close(frports[o].fd);
         }
     memcpy(frports, new_frports, sizeof frports);
     memcpy(pvcs, new_pvcs, sizeof pvcs);
+
+    /* Ethernet VLANs: removed ones lose their ports and MAC entries */
+    for (int o = 0; o < n_segs; o++) {
+        if (!segs[o].used || !segs[o].from_config || seg_kept[o])
+            continue;
+        logv(1, "vlan %d (%s) on %s removed", segs[o].vlan, segs[o].name, segs[o].addr_text);
+        for (int i = 0; i < MAX_PORTS; i++)
+            if (ports[i].used && ports[i].seg == o)
+                drop_port(i, "VLAN removed");
+        if (!seg_taken[o])
+            close(segs[o].fd);
+        segs[o].used = false;
+    }
+    int vseg[MAX_SEGS];               /* new VLAN -> its segment slot */
+    for (int i = 0; i < n_new_vlans; i++) {
+        int sl = vreuse[i];
+        if (sl < 0) {
+            for (sl = 0; sl < MAX_SEGS && segs[sl].used; sl++)
+                ;
+            memset(&segs[sl], 0, sizeof segs[sl]);
+            if (sl >= n_segs)
+                n_segs = sl + 1;
+            segs[sl].used = segs[sl].from_config = true;
+            segs[sl].fd = vfd[i];
+            snprintf(segs[sl].addr_text, sizeof segs[sl].addr_text, "%s", new_vlans[i].listen_text);
+            logv(1, "vlan %d (%s) on %s", new_vlans[i].id, new_vlans[i].name,
+                 new_vlans[i].listen_text);
+        }
+        segs[sl].vlan = new_vlans[i].id;
+        snprintf(segs[sl].name, sizeof segs[sl].name, "%s", new_vlans[i].name);
+        vseg[i] = sl;
+    }
+    /* declared VLAN ports: keep those still listed, drop the others, add new */
+    for (int i = 0; i < MAX_PORTS; i++) {
+        struct port *pt = &ports[i];
+        if (!pt->used || !pt->from_config)
+            continue;
+        bool still = false;
+        for (int j = 0; j < n_new_vports; j++)
+            for (int v = 0; v < n_new_vlans; v++)
+                if (new_vlans[v].id == new_vports[j].vlan && vseg[v] == pt->seg &&
+                    !strcmp(new_vports[j].name, pt->name) && same_addr(&new_vports[j].addr, &pt->addr))
+                    still = true;
+        if (!still)
+            drop_port(i, "removed from the config");
+    }
+    for (int j = 0; j < n_new_vports; j++) {
+        int sl = -1;
+        for (int v = 0; v < n_new_vlans; v++)
+            if (new_vlans[v].id == new_vports[j].vlan)
+                sl = vseg[v];
+        int have = -1;
+        for (int i = 0; i < MAX_PORTS; i++)
+            if (ports[i].used && ports[i].seg == sl && same_addr(&ports[i].addr, &new_vports[j].addr))
+                have = i;
+        if (have < 0)
+            have = new_port(sl, &new_vports[j].addr, new_vports[j].alen, new_vports[j].name, true);
+        if (have < 0) {
+            fprintf(stderr, "udpswitch: VLAN %d: no room for port %s\n", new_vports[j].vlan,
+                    new_vports[j].name);
+            continue;
+        }
+        /* a router already learned at that address becomes the declared port */
+        ports[have].is_static = ports[have].from_config = true;
+        snprintf(ports[have].name, sizeof ports[have].name, "%s", new_vports[j].name);
+    }
+
     int np = 0, nv = 0;
     for (int i = 0; i < MAX_FR_PORTS; i++)
         np += frports[i].used;
     for (int i = 0; i < MAX_PVCS; i++)
         nv += pvcs[i].used;
-    fprintf(stderr, "udpswitch: frame relay: %d ports, %d PVCs from %s\n", np, nv, fr_config_path);
+    fprintf(stderr, "udpswitch: %s: %d VLANs, %d Frame Relay ports, %d PVCs\n", fr_config_path,
+            n_new_vlans, np, nv);
+    for (int s = 0; s < n_segs; s++)
+        if (segs[s].used && segs[s].from_config)
+            logv(1, "vlan %d (%s) listening on %s", segs[s].vlan, segs[s].name, segs[s].addr_text);
     for (int i = 0; i < MAX_FR_PORTS; i++)
         if (frports[i].used)
             logv(1, "fr: port %s on %s, LMI %s%s%s", frports[i].name, frports[i].listen_text,
@@ -1032,7 +1275,12 @@ static void print_stats(FILE *fp)
 {
     double now = now_s();
     for (int s = 0; s < n_segs; s++) {
-        fprintf(fp, "segment %s on %s%s, %llu dropped\n", segs[s].name, segs[s].addr_text,
+        if (!segs[s].used)
+            continue;
+        char vlan[24] = "";
+        if (segs[s].vlan)
+            snprintf(vlan, sizeof vlan, "vlan %d ", segs[s].vlan);
+        fprintf(fp, "%ssegment %s on %s%s, %llu dropped\n", vlan, segs[s].name, segs[s].addr_text,
                 hub ? " (hub)" : "", (unsigned long long)segs[s].dropped);
         fprintf(fp, "  %-10s %-22s %10s %12s %10s %12s %8s\n", "port", "address", "rx frames",
                 "rx bytes", "tx frames", "tx bytes", "idle s");
@@ -1068,14 +1316,23 @@ static void on_signal(int sig)
 static void usage(FILE *fp)
 {
     fputs(
-"usage: udpswitch [--listen [NAME=][HOST:]PORT ...] [--fr-config FILE] [options]\n"
-"Ethernet learning switch and Frame Relay switch for c2500emu's UDP backends:\n"
-"point each emulator's --eth0 udp:LPORT:HOST:RPORT at a --listen address, and\n"
-"each Frame Relay --serialN udp:LPORT:HOST:RPORT at a port of the config file.\n"
+"usage: udpswitch [--listen [NAME=][HOST:]PORT ...] [--config FILE] [options]\n"
+"Ethernet learning switch (with VLANs) and Frame Relay switch for c2500emu's\n"
+"UDP backends. Every service has a UDP port of its own: point each emulator's\n"
+"--eth0 udp:LPORT:HOST:RPORT at a VLAN's or --listen address, and each\n"
+"Frame Relay --serialN udp:LPORT:HOST:RPORT at a Frame Relay port.\n"
+"\n"
+"  -c, --config FILE                VLANs and Frame Relay, re-read on SIGHUP:\n"
+"                                     vlan      ID [HOST:]PORT [NAME]\n"
+"                                     vlan-port ID NAME HOST:PORT\n"
+"                                     port      NAME [HOST:]PORT [ROUTER-HOST:PORT] [LMI]\n"
+"                                     pvc       NAME DLCI NAME DLCI\n"
+"                                   (--fr-config is the same option)\n"
 "\n"
 "Ethernet:\n"
 "  -l, --listen [NAME=][HOST:]PORT  a segment (LAN); repeat for more, each is\n"
-"                                   its own broadcast domain (host 127.0.0.1)\n"
+"                                   its own broadcast domain (host 127.0.0.1);\n"
+"                                   a config file's vlan lines do the same\n"
 "  -p, --port [SEG/]NAME=HOST:PORT  declare a port, so it gets floods before it\n"
 "                                   has sent anything (else ports are learned)\n"
 "      --hub                        flood every frame to every port\n"
@@ -1084,10 +1341,7 @@ static void usage(FILE *fp)
 "                                   (default 300, 0 = never)\n"
 "  -w, --pcap FILE                  capture every frame received (Wireshark)\n"
 "\n"
-"Frame Relay:\n"
-"  -f, --fr-config FILE             Frame Relay ports and PVCs, re-read on SIGHUP:\n"
-"                                     port NAME [HOST:]PORT [ROUTER-HOST:PORT] [LMI]\n"
-"                                     pvc  NAME DLCI NAME DLCI\n"
+"Frame Relay (port and pvc lines of the config file):\n"
 "                                   LMI: auto (default), cisco, ansi, q933, none\n"
 "      --fr-timeout SECONDS         a port is down when its router has not polled\n"
 "                                   LMI for this long; its PVCs go inactive\n"
@@ -1116,7 +1370,8 @@ int main(int argc, char **argv)
                 NEEDV();
                 if (pass == 1)
                     add_static_port(v);
-            } else if (!strcmp(a, "-f") || !strcmp(a, "--fr-config")) {
+            } else if (!strcmp(a, "-c") || !strcmp(a, "--config") ||
+                       !strcmp(a, "-f") || !strcmp(a, "--fr-config")) {
                 NEEDV();
                 fr_config_path = v;
             } else if (!strcmp(a, "--fr-timeout")) {
@@ -1153,14 +1408,14 @@ int main(int argc, char **argv)
     }
     if (!n_segs && !fr_config_path) {
         usage(stderr);
-        die("no --listen or --fr-config given");
+        die("no --listen or --config given");
     }
     if (pcap_path)
         pcap = pcap_open(pcap_path, 1);
     if (fr_pcap_path)
         fr_pcap = pcap_open(fr_pcap_path, 107);
     if (fr_config_path)
-        fr_load(true);
+        config_load(true);
 
     struct sigaction sa = { .sa_handler = on_signal };
     sigaction(SIGUSR1, &sa, NULL);
@@ -1169,16 +1424,22 @@ int main(int argc, char **argv)
     sigaction(SIGTERM, &sa, NULL);
 
     for (int s = 0; s < n_segs; s++)
-        fprintf(stderr, "udpswitch: segment %s listening on %s\n", segs[s].name, segs[s].addr_text);
+        if (segs[s].used && !segs[s].from_config)
+            fprintf(stderr, "udpswitch: segment %s listening on %s\n", segs[s].name,
+                    segs[s].addr_text);
 
     bool tty = isatty(STDIN_FILENO);
     struct pollfd pfd[MAX_SEGS + MAX_FR_PORTS + 1];
-    int fr_of[MAX_FR_PORTS];
+    int seg_of[MAX_SEGS], fr_of[MAX_FR_PORTS];
     double next_house = now_s() + 1;
     while (!want_quit) {
         int n = 0;
+        int nseg = 0;
         for (int s = 0; s < n_segs; s++)
-            pfd[n++] = (struct pollfd){ .fd = segs[s].fd, .events = POLLIN };
+            if (segs[s].used) {
+                seg_of[nseg++] = s;
+                pfd[n++] = (struct pollfd){ .fd = segs[s].fd, .events = POLLIN };
+            }
         int nfr = 0;
         for (int i = 0; i < MAX_FR_PORTS; i++)
             if (frports[i].used) {
@@ -1192,11 +1453,11 @@ int main(int argc, char **argv)
         if (r < 0 && errno != EINTR)
             die("poll: %s", strerror(errno));
         if (r > 0) {
-            for (int s = 0; s < n_segs; s++)
-                if (pfd[s].revents & POLLIN)
-                    receive(s);
+            for (int i = 0; i < nseg; i++)
+                if (pfd[i].revents & POLLIN)
+                    receive(seg_of[i]);
             for (int i = 0; i < nfr; i++)
-                if (pfd[n_segs + i].revents & POLLIN)
+                if (pfd[nseg + i].revents & POLLIN)
                     fr_receive(fr_of[i]);
             if (tty && (pfd[tty_at].revents & POLLIN)) {
                 char line[64];
@@ -1209,7 +1470,7 @@ int main(int argc, char **argv)
         if (want_reload) {
             want_reload = 0;
             if (fr_config_path)
-                fr_load(false);
+                config_load(false);
         }
         if (want_stats) {
             want_stats = 0;

@@ -145,6 +145,13 @@ if command -v python3 >/dev/null && [ -x ./udpswitch ]; then
         echo "FAIL udpswitch-fr-unit (run tests/udpswitch_fr_unit.py by hand for details)"
         fail=$((fail + 1))
     fi
+    if python3 -I tests/udpswitch_vlan_unit.py ./udpswitch >/dev/null 2>&1; then
+        echo "PASS udpswitch-vlan-unit"
+        pass=$((pass + 1))
+    else
+        echo "FAIL udpswitch-vlan-unit (run tests/udpswitch_vlan_unit.py by hand for details)"
+        fail=$((fail + 1))
+    fi
     if [ -z "$QUICK" ] && [ -e IOS/ios10.3.9.bin ]; then
         if python3 -I tests/switch3.py "$EMU" ./udpswitch "$ROM" IOS/ios10.3.9.bin >/dev/null 2>&1; then
             echo "PASS switch3"
@@ -158,6 +165,13 @@ if command -v python3 >/dev/null && [ -x ./udpswitch ]; then
             pass=$((pass + 1))
         else
             echo "FAIL framerelay (run tests/framerelay.py by hand for details)"
+            fail=$((fail + 1))
+        fi
+        if python3 -I tests/vlanfr.py "$EMU" ./udpswitch "$ROM" IOS/ios10.3.9.bin >/dev/null 2>&1; then
+            echo "PASS vlanfr"
+            pass=$((pass + 1))
+        else
+            echo "FAIL vlanfr (run tests/vlanfr.py by hand for details)"
             fail=$((fail + 1))
         fi
     fi

@@ -95,11 +95,44 @@ prints ports, counters and the MAC table. `udpswitch --help` lists the
 rest. HDLC and PPP serial links stay point to point on a direct `udp:`
 pair; Frame Relay goes through the switch, see below.
 
+### VLANs, and everything in one config file
+
+A VLAN is an Ethernet service on a UDP port of its own: routers whose
+Ethernet points at that port share one broadcast domain, and nothing else
+does. VLANs, Frame Relay and `--listen` segments run side by side in one
+`udpswitch`, each on its own UDP port, configured in one file
+(`--config`, re-read on `kill -HUP`):
+
+    # vlan ID LISTEN [NAME]
+    vlan 10 127.0.0.1:4010 office
+    vlan 20 127.0.0.1:4020 lab
+    # vlan-port ID NAME ROUTER-ADDRESS  (optional: gets floods before it sends)
+    vlan-port 20 server 127.0.0.1:5020
+
+    # Frame Relay
+    port R1 127.0.0.1:7001
+    port R3 127.0.0.1:7003
+    pvc R1 103  R3 301
+
+    ./udpswitch --config switch.conf -v
+    ./c2500emu ... --eth0 udp:5001:127.0.0.1:4010 --serial0 udp:6001:127.0.0.1:7001   # R1
+    ./c2500emu ... --eth0 udp:5002:127.0.0.1:4010                                     # R2
+    ./c2500emu ... --eth0 udp:5003:127.0.0.1:4020 --serial0 udp:6003:127.0.0.1:7003   # R3
+
+R1 and R2 share VLAN 10; R3 is alone in VLAN 20 and reaches R1 over the
+PVC. A router changes VLAN by pointing its Ethernet at another VLAN's
+port (also at run time: `link eth0 udp:...` in its monitor). VLAN IDs
+(1-4094) and names show up in the statistics; frames carry no 802.1Q tag,
+since every port is an access port. A reload can add, remove or re-address
+VLANs and Frame Relay ports; a UDP port can even change service (a removed
+VLAN's port becoming a Frame Relay port). Every listen address must be
+unique across VLANs, Frame Relay ports and `--listen`.
+
 ## Frame Relay: udpswitch as the Frame Relay network
 
-With `--fr-config FILE`, `udpswitch` is also a Frame Relay switch (the DCE,
-i.e. the carrier's network) for serial ports running `encapsulation
-frame-relay`. It answers LMI (Cisco, ANSI Annex D, Q.933 Annex A, or
+With `--config FILE` (alias `--fr-config`), `udpswitch` is also a Frame
+Relay switch (the DCE, i.e. the carrier's network) for serial ports
+running `encapsulation frame-relay`. It answers LMI (Cisco, ANSI Annex D, Q.933 Annex A, or
 whichever the router speaks) and forwards frames over PVCs between (port,
 DLCI) pairs, rewriting the DLCI. Each router serial port gets its own
 switch port, i.e. its own UDP port, because DLCIs are local to an interface.
@@ -118,7 +151,7 @@ A triangle of three routers, `fr.conf`:
 
 Start the switch, then point each router's serial port at its switch port:
 
-    ./udpswitch --fr-config fr.conf -v
+    ./udpswitch --config fr.conf -v
     ./c2500emu ... --nvram r1.bin --mac 0000.0c00.0100 --serial0 udp:6001:127.0.0.1:7001
     ./c2500emu ... --nvram r2.bin --mac 0000.0c00.0200 --serial0 udp:6002:127.0.0.1:7002
     ./c2500emu ... --nvram r3.bin --mac 0000.0c00.0300 --serial0 udp:6003:127.0.0.1:7003
