@@ -5,10 +5,10 @@
  * +2 RAP. CSR1/CSR2 hold the init block address, CSR3 the bus mode
  * (IOS sets BSWP: buffers in 68k byte order).
  *
- * Board wiring (observed in IOS 10.3(9)):
- *  - both chips interrupt on level 4; the handler (0x031104ba) reads system
- *    control reg3 (0x02110006) and dispatches on bits 0..3, looping until
- *    they read 0. Which bit depends on the board type (cookie byte 0), see
+ * Board wiring (observed in IOS 10.3(9) and 12.1(18)):
+ *  - both chips interrupt on level 4; the handler reads system control reg3
+ *    (0x02110006) and dispatches on its bits, looping until they read 0.
+ *    IOS picks the handler by board type (cookie byte 0), see
  *    lance_irq_bit(). The second LANCE (0x02130040) always answers (the
  *    boot ROM probes it unguarded) but its interrupt is only wired with
  *    --eth1: with the c2511 ROM and this cookie the firmware has no handler
@@ -94,15 +94,13 @@ static void update_irq(int unit)
                   irq_wired[unit] && (l->csr0 & C0_IRQ) && (l->csr0 & C0_INEA));
 }
 
-/* Interface interrupt status bit of a unit, as IOS 10.3(9) wires its
- * dispatch table (0x03134b46): on a dual-Ethernet board (cookie type 0x14)
- * Ethernet0 is bit 0 and Ethernet1 bit 1; on single-Ethernet boards
- * Ethernet0 is bit 1. */
+/* Interface interrupt status bit of a unit: Ethernet0 is the network B
+ * interrupt (bit 1) on every Cancun board; Ethernet1 of a 2E2T board is
+ * the network C interrupt (bit 4), as the 2E2T level-4 handler dispatches
+ * it (mask 0x16, serial on bit 2). */
 unsigned lance_irq_bit(int unit)
 {
-    if (cookie_board_type() == 0x14)
-        return unit ? 2u : 1u;
-    return unit ? 1u : 2u;
+    return unit ? 0x10u : 0x02u;
 }
 
 unsigned lance_irq_status(void)

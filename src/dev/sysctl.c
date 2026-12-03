@@ -14,13 +14,15 @@
  *               one bit per LANCE, see lance.c (live interrupt
  *               state; the original only echoed the last written value)
  *  off 8  reg4  unknown
- *  off A  reg5  constant 0x6F48 after reset
+ *  off A  reg5  Cancun ASIC register: 0x6F48 after
+ *               reset, flash SIMM bits 12:9 from the flash model
  *
  * Byte reads return the LOW byte for even offsets and the HIGH byte for odd
  * ones. This is the opposite of 68k byte order and is kept from the original
  * (unverified). Byte writes are ignored, as in the original.
  */
 #include "sysctl.h"
+#include "flash.h"
 #include "../cpu.h"
 #include "../intc.h"
 #include "lance.h"
@@ -94,7 +96,9 @@ void sysctl_reset(void)
     regs[0] = 0;
     regs[1] = 0x0300;
     regs[2] = regs[3] = regs[4] = 0;
-    regs[5] = 0x6f48;
+    /* Cancun ASIC register: 0x6F48 as the original had it, with
+     * the flash SIMM presence/size bits from the flash model */
+    regs[5] = (uint16_t)((0x6f48 & ~0x1e00) | flash_asic_bits());
     /* the original reset the DRAM window to the full 16 MB */
     bus_set_ram_limit(MB(16));
 }

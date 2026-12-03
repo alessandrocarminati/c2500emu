@@ -105,6 +105,13 @@ int machine_init(const machine_config *c)
         return -1;
     bus_set_rom(rom, rom_size);
 
+    if (!cfg.flash_mb) {
+        long need = cfg.flash_path ? flash_image_need(cfg.flash_path) : 0;
+        cfg.flash_mb = need > (long)MB(8) ? 16 : 8;
+        if (need > (long)MB(8))
+            LOGI("machine", "%s needs more than 8 MB: two 8 MB flash SIMMs (16 MB)",
+                 cfg.flash_path);
+    }
     if (flash_init(cfg.flash_mb) != 0)
         return -1;
     if (cfg.flash_path && flash_load(cfg.flash_path) != 0) {
@@ -112,21 +119,61 @@ int machine_init(const machine_config *c)
         return -1;
     }
 
-    nvram_init();
-    if (cfg.nvram_path && nvram_load(cfg.nvram_path) != 0) {
-        LOGE("machine", "cannot load NVRAM image %s", cfg.nvram_path);
+    nvram_init(machine_cycles, CPU_HZ);
+    if (!cfg.nvram_path)
+        LOGI("machine", "no --nvram: the configuration EEPROM is not backed by a file, "
+             "changes are lost on exit");
+    else if (nvram_open(cfg.nvram_path, cfg.nvram_readonly) != 0) {
+        LOGE("machine", "cannot open NVRAM image %s", cfg.nvram_path);
         return -1;
     }
+    if (cfg.confreg >= 0)
+        nvram_set_confreg((uint16_t)cfg.confreg);
+    if (nvram_confreg() >= 0)
+        LOGI("machine", "configuration register 0x%04x", nvram_confreg());
+    else
+        LOGI("machine", "no configuration register in NVRAM: the boot ROM uses 0x0101 "
+             "(boot ROM image, RXBOOT); --confreg 0x2102 boots flash");
     cookie_init();
-    if (cfg.cookie_path && cookie_load(cfg.cookie_path) != 0) {
-        LOGE("machine", "cannot load cookie image %s", cfg.cookie_path);
-        return -1;
+    if (cfg.cookie_path) {
+        if (cookie_load(cfg.cookie_path) != 0) {
+            LOGE("machine", "cannot load cookie image %s", cfg.cookie_path);
+            return -1;
+        }
+    } else {
+        /* No cookie file: a blank PROM programmed from the command line.
+         * Fields not given get a 2501 with a fixed MAC. */
+        static const uint8_t default_mac[6] = { 0x00, 0x00, 0x0c, 0x00, 0x00, 0x01 };
+        cookie_set_byte(1, 0x01);                    /* vendor: cisco */
+        if (!cfg.board)
+            cfg.board = 2501;
+        if (!cfg.has_mac)
+            cookie_set_mac(default_mac);
+        LOGI("machine", "no --cookie: built from the command line%s",
+             cfg.has_mac ? "" : " (default MAC 0000.0c00.0001: give each instance its own --mac)");
     }
-    /* --board: rewrite the cookie's interfaces/processor fields */
+    /* processor field: Cancun = 6 */
     if (cfg.board == 2501)
-        cookie_set_board(7, 6);      /* INTERFACE_1E2T: Ethernet0, Serial0/1 */
+        cookie_set_board(0x07, 6);   /* INTERFACE_1E2T: Ethernet0, Serial0/1 */
     else if (cfg.board == 2514)
         cookie_set_board(0x14, 6);   /* INTERFACE_2E2T: Ethernet0/1, Serial0/1 */
+    if (cfg.has_mac)
+        cookie_set_mac(cfg.mac);
+    if (cfg.has_serial_number)
+        cookie_set_serial_number(cfg.serial_number);
+    if (cfg.save_cookie) {
+        if (cookie_save(cfg.save_cookie) != 0) {
+            LOGE("machine", "cannot write cookie image %s", cfg.save_cookie);
+            return -1;
+        }
+        LOGI("machine", "cookie written to %s", cfg.save_cookie);
+    }
+    cookie_describe();
+    for (int i = 0; i < 2; i++)
+        if (cfg.serial[i] && cookie_serial_ports() <= i)
+            LOGW("machine", "--serial%d: the cookie's board type %02x has %d serial ports, "
+                 "IOS will not see Serial%d (use --board 2501 or 2514)",
+                 i, cookie_board_type(), cookie_serial_ports(), i);
     sysctl_init();
     timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
     duart_init(CPU_HZ);
@@ -221,6 +268,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
     duart_advance((uint64_t)done);
     lance_step();
     hd64570_step();
+    nvram_step();
 
     if (cpu_watch_hit(stop_detail, sizeof stop_detail))
         return STOP_WATCHPOINT;
@@ -314,12 +362,7 @@ void machine_report(enum stop_reason why)
 
 void machine_shutdown(void)
 {
-    if (cfg.save_nvram && cfg.nvram_path && nvram_dirty()) {
-        if (nvram_save(cfg.nvram_path) == 0)
-            LOGI("machine", "NVRAM saved to %s", cfg.nvram_path);
-        else
-            LOGE("machine", "failed to save NVRAM to %s", cfg.nvram_path);
-    }
+    nvram_close();
     if (cfg.save_flash && cfg.flash_path && flash_dirty()) {
         if (flash_save(cfg.flash_path) == 0)
             LOGI("machine", "flash saved to %s", cfg.flash_path);

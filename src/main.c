@@ -1,5 +1,6 @@
 /* c2500emu: Cisco 2500 series router emulator, command-line front end. */
 #include <getopt.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
@@ -21,12 +22,29 @@ static void usage(FILE *fp)
 "  -r, --rom FILE          boot ROM image (required)\n"
 "      --rom-scrambled MODE  auto|yes|no (default auto: detected from vectors)\n"
 "  -f, --flash FILE        system flash contents, e.g. an IOS image\n"
-"      --flash-size MB     flash bank size: 4 or 8 (default 8)\n"
+"      --flash-size MB     4 or 8 (one SIMM) or 16 (two 8 MB SIMMs); default 8,\n"
+"                          or 16 when the --flash image needs it\n"
 "      --save-flash        write flash changes back to the --flash FILE on exit\n"
-"  -n, --nvram FILE        32 KB configuration NVRAM image\n"
-"      --save-nvram        write NVRAM changes back to FILE on exit\n"
-"  -c, --cookie FILE       32-byte X24C44 cookie (board id, serial, MAC)\n"
+"  -n, --nvram FILE        configuration EEPROM (X28C256, 32 KB); created if\n"
+"                          missing, writes are saved to FILE as they complete\n"
+"      --nvram-readonly    do not write EEPROM changes to the --nvram FILE\n"
+"      --confreg HEX       set the configuration register (kept in NVRAM):\n"
+"                          0x2100 ROM monitor, 0x2101 boot ROM image (RXBOOT),\n"
+"                          0x2102 boot from flash, 0x2142 also ignore NVRAM\n"
+"                          config. Stored in the --nvram FILE; an erased\n"
+"                          EEPROM without it means 0x0101 (RXBOOT)\n"
 "  -m, --ram MB            DRAM size: 4, 8 or 16 (default 8)\n"
+"\n"
+"Board identity (X24C44 cookie):\n"
+"  -c, --cookie FILE       32-byte cookie image; the options below override\n"
+"                          its fields. Without it the cookie is built from\n"
+"                          them (defaults: 2501, MAC 0000.0c00.0001)\n"
+"      --board MODEL       2501 (1 Ethernet, 2 serial) or 2514 (2 Ethernet,\n"
+"                          2 serial): interface set and processor fields\n"
+"      --mac ADDR          Ethernet0 MAC (0000.0c38.897e or 00:00:0c:38:89:7e);\n"
+"                          IOS gives Ethernet1 the next address\n"
+"      --serial-number N   processor board serial number, up to 8 digits\n"
+"      --save-cookie FILE  write the resulting 32-byte cookie to FILE\n"
 "\n"
 "Console:\n"
 "      --telnet PORT       console on telnet 127.0.0.1:PORT instead of stdio\n"
@@ -34,8 +52,6 @@ static void usage(FILE *fp)
 "      --realtime          do not run faster than real time\n"
 "\n"
 "Network:\n"
-"      --board MODEL       2501 (1 Ethernet, 2 serial) or 2514 (2 Ethernet,\n"
-"                          2 serial): rewrites the cookie's board fields\n"
 "      --serial0 SPEC, --serial1 SPEC   serial backend: none (no cable) or\n"
 "                          udp:LPORT:HOST:RPORT (HDLC frames; V.35 DTE cable)\n"
 "      --eth0 SPEC, --eth1 SPEC   Ethernet backend: none (default, no cable),\n"
@@ -48,7 +64,8 @@ static void usage(FILE *fp)
 "  -b, --break ADDR        stop before executing ADDR (hex, repeatable)\n"
 "  -w, --watch ADDR[:LEN]  log CPU reads/writes of LEN bytes at ADDR (hex)\n"
 "      --watchdog          reset the board when the watchdog expires\n"
-"      --timer-div N       CPU cycles per system timer tick (default 20 = 1 MHz)\n"
+"      --timer-div N       CPU cycles per system timer tick (default 20 = 1 MHz,\n"
+"                          the real clock; other values skew IOS's time)\n"
 "\n"
 "Debugging:\n"
 "  -d, --debug             start in the debug monitor (\"help\" lists commands);\n"
@@ -88,13 +105,34 @@ static uint64_t parse_u64(const char *s, const char *what)
     return v;
 }
 
+/* "0000.0c38.897e", "00:00:0c:38:89:7e" or "00-00-0c-38-89-7e" */
+static int parse_mac(const char *s, uint8_t mac[6])
+{
+    char hex[13];
+    int n = 0;
+    for (; *s; s++) {
+        if (*s == '.' || *s == ':' || *s == '-')
+            continue;
+        if (!isxdigit((unsigned char)*s) || n == 12)
+            return -1;
+        hex[n++] = *s;
+    }
+    if (n != 12)
+        return -1;
+    for (int i = 0; i < 6; i++) {
+        char b[3] = { hex[2 * i], hex[2 * i + 1], 0 };
+        mac[i] = (uint8_t)strtoul(b, NULL, 16);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
            OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
-           OPT_BOARD };
+           OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE };
     static const struct option opts[] = {
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
@@ -103,6 +141,7 @@ int main(int argc, char **argv)
         { "save-flash",    no_argument,       0, OPT_SAVE_FLASH },
         { "nvram",         required_argument, 0, 'n' },
         { "save-nvram",    no_argument,       0, OPT_SAVE_NVRAM },
+        { "nvram-readonly", no_argument,      0, OPT_NVRAM_RO },
         { "cookie",        required_argument, 0, 'c' },
         { "ram",           required_argument, 0, 'm' },
         { "max-cycles",    required_argument, 0, OPT_MAX_CYCLES },
@@ -123,6 +162,10 @@ int main(int argc, char **argv)
         { "serial0",       required_argument, 0, OPT_SERIAL0 },
         { "serial1",       required_argument, 0, OPT_SERIAL1 },
         { "board",         required_argument, 0, OPT_BOARD },
+        { "confreg",       required_argument, 0, OPT_CONFREG },
+        { "mac",           required_argument, 0, OPT_MAC },
+        { "serial-number", required_argument, 0, OPT_SERIAL_NUMBER },
+        { "save-cookie",   required_argument, 0, OPT_SAVE_COOKIE },
         { "load-state",    required_argument, 0, OPT_LOAD_STATE },
         { "trace-start",   required_argument, 0, OPT_TRACE_START },
         { "log",           required_argument, 0, 'l' },
@@ -134,7 +177,8 @@ int main(int argc, char **argv)
     machine_config cfg = {
         .rom_scrambled = -1,
         .ram_mb = 8,
-        .flash_mb = 8,
+        .flash_mb = 0,                 /* auto: 8, or 16 if the image needs it */
+        .confreg = -1,
         .timer_cycles_per_tick = 20,   /* 1 MHz timer clock: IOS programs 4000 for its 4 ms tick */
     };
     const char *log_path = NULL;
@@ -182,7 +226,11 @@ int main(int argc, char **argv)
             else if (!strcmp(optarg, "no")) cfg.rom_scrambled = 0;
             else { fprintf(stderr, "--rom-scrambled: auto, yes or no\n"); return 1; }
             break;
-        case OPT_SAVE_NVRAM:  cfg.save_nvram = true; break;
+        case OPT_SAVE_NVRAM:
+            fprintf(stderr, "warning: --save-nvram is obsolete: NVRAM writes are saved "
+                    "as they happen (--nvram-readonly to discard them)\n");
+            break;
+        case OPT_NVRAM_RO:    cfg.nvram_readonly = true; break;
         case OPT_FLASH_SIZE:  cfg.flash_mb = (uint32_t)parse_u64(optarg, "flash size"); break;
         case OPT_SAVE_FLASH:  cfg.save_flash = true; break;
         case OPT_DISASM:      disasm = optarg; break;
@@ -208,6 +256,37 @@ int main(int argc, char **argv)
                 return 1;
             }
             break;
+        case OPT_MAC:
+            if (parse_mac(optarg, cfg.mac) != 0) {
+                fprintf(stderr, "--mac: expected 0000.0c38.897e or 00:00:0c:38:89:7e\n");
+                return 1;
+            }
+            if (cfg.mac[0] & 1)
+                fprintf(stderr, "warning: --mac %s is a multicast address\n", optarg);
+            cfg.has_mac = true;
+            break;
+        case OPT_SERIAL_NUMBER: {
+            size_t n = strlen(optarg);
+            if (n == 0 || n > 8 || strspn(optarg, "0123456789") != n) {
+                fprintf(stderr, "--serial-number: up to 8 decimal digits\n");
+                return 1;
+            }
+            /* stored as packed BCD, as IOS prints it */
+            cfg.serial_number = (uint32_t)strtoul(optarg, NULL, 16);
+            cfg.has_serial_number = true;
+            break;
+        }
+        case OPT_SAVE_COOKIE: cfg.save_cookie = optarg; break;
+        case OPT_CONFREG: {
+            char *end;
+            unsigned long v = strtoul(optarg, &end, 16);   /* hex, like IOS */
+            if (*optarg == '\0' || *end != '\0' || v > 0xffff) {
+                fprintf(stderr, "--confreg: 16-bit hex value, e.g. 0x2102\n");
+                return 1;
+            }
+            cfg.confreg = (int)v;
+            break;
+        }
         case OPT_LOAD_STATE:  load_state = optarg; break;
         case OPT_MAX_CYCLES:  cfg.max_cycles = parse_u64(optarg, "cycle count"); break;
         case OPT_UNTIL:       cfg.until = optarg; break;
@@ -224,6 +303,13 @@ int main(int argc, char **argv)
     }
 
     log_open(log_path);
+    if (cfg.timer_cycles_per_tick != 20)
+        LOGW("main", "--timer-div %u: the system timer runs at %.2f MHz instead of 1 MHz, "
+             "%.1fx too %s: IOS's uptime, timers and CPUHOG reports will be wrong",
+             cfg.timer_cycles_per_tick, 20.0 / cfg.timer_cycles_per_tick,
+             cfg.timer_cycles_per_tick < 20 ? 20.0 / cfg.timer_cycles_per_tick
+                                            : cfg.timer_cycles_per_tick / 20.0,
+             cfg.timer_cycles_per_tick < 20 ? "fast" : "slow");
     if (machine_init(&cfg) != 0) {
         log_close();
         return 1;

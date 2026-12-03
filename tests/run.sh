@@ -7,7 +7,14 @@ cd "$(dirname "$0")/.." || exit 1
 EMU=./c2500emu
 ROM=IOS/BL.c2511.bin
 COOKIE=IOS/NVRAM.cookie.bin
-NVRAM=nvram.bin
+# The EEPROM file is written as the router writes it: each run gets a fresh
+# copy of the repo image, so tests neither change it nor affect each other.
+NVRAM_SRC=nvram.bin
+TMPDIR_T=$(mktemp -d)
+trap 'rm -rf "$TMPDIR_T"' EXIT
+NVRAM=$TMPDIR_T/nvram.bin
+fresh_nvram() { [ -e "$NVRAM_SRC" ] && cp "$NVRAM_SRC" "$NVRAM"; }
+fresh_nvram
 pass=0 fail=0 skip=0
 
 # run NAME MAX_CYCLES EXPECTED [extra emulator args...]
@@ -25,6 +32,7 @@ run() {
             return
         fi
     done
+    fresh_nvram
     start=$(date +%s)
     out=$($EMU -q -r "$ROM" --max-cycles "$cycles" --until "$expect" "$@" </dev/null 2>&1)
     rc=$?
@@ -43,11 +51,23 @@ run rom-banner   50000000   "System Bootstrap, Version 4.14(9.1)"
 run rom-memsize  100000000  "2500 processor with 6144 Kbytes of main memory" -c "$COOKIE" -n "$NVRAM"
 run rom-16mb     500000000  "2500 processor with 16384 Kbytes of main memory" -m 16 -c "$COOKIE" -n "$NVRAM"
 run rxboot-prompt 3000000000 "Press RETURN to get started!" -c "$COOKIE" -n "$NVRAM"
+run confreg-rommon 200000000 "$(printf 'main memory\r\n>')" --confreg 2100 -c "$COOKIE" -n "$NVRAM"
 run ios-flash-id 2000000000 "8192K bytes of processor board System flash (Read ONLY)" \
     -c "$COOKIE" -n "$NVRAM" -f IOS/ios10.3.9.bin
 if [ -z "$QUICK" ]; then
     run ios-10.3.9   4000000000 "Press RETURN to get started!" \
         -c "$COOKIE" -n "$NVRAM" -f IOS/ios10.3.9.bin
+    # a fast timer makes Ethernet0 interrupt early: hung when its reg3 bit was wrong
+    run ios-12.1-2514 8000000000 "initial configuration dialog?" --board 2514 -m 16 \
+        --timer-div 1 --confreg 0x2142 -c "$COOKIE" -f IOS/ios12.1.18.bin
+    # no --cookie: built from the command line
+    run cookie-from-cmdline 4000000000 "Processor board serial number 87654321" \
+        --mac 0000.0c44.5566 --serial-number 87654321 --confreg 2102 -n "$NVRAM" -f IOS/ios10.3.9.bin
+    # raw Cisco image (no flash file header) needing two 8 MB flash SIMMs
+    run ios-12.2-16mb-flash 10000000000 "16384K bytes of processor board System flash" \
+        --board 2514 -m 16 --confreg 0x2102 -c "$COOKIE" -f IOS/c2500-js-l.122-32.bin
+    run confreg-ignore-config 4000000000 "initial configuration dialog?" \
+        --confreg 0x2142 -c "$COOKIE" -n "$NVRAM" -f IOS/ios10.3.9.bin
 fi
 
 # monitor: breakpoint, watchpoint and snapshot round trip
@@ -65,6 +85,7 @@ check() {
 }
 if [ -e "$ROM" ] && [ -e "$COOKIE" ]; then
     snap=$(mktemp)
+    fresh_nvram
     out=$(printf 'b 10089ee\nc\nw 2110000:2 w\nd 1\nc\nsave %s\nq\n' "$snap" |
           $EMU -q -d -r "$ROM" -c "$COOKIE" -n "$NVRAM" 2>&1)
     check monitor-break "breakpoint at 010089ee"
@@ -82,6 +103,28 @@ if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios10.3.9.bin ];
         pass=$((pass + 1))
     else
         echo "FAIL ethernet-ping (run tests/netpeer.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+fi
+
+# 2514 Ethernet1 (reg3 bit 4, 2E2T level-4 wrapper)
+if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios12.1.18.bin ]; then
+    if python3 -I tests/netpeer.py "$EMU" "$ROM" "$COOKIE" IOS/ios12.1.18.bin 1 --board 2514 >/dev/null 2>&1; then
+        echo "PASS ethernet1-ping-2514"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ethernet1-ping-2514 (run tests/netpeer.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+fi
+
+# Configuration EEPROM: write memory / config-register survive a restart
+if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e IOS/ios10.3.9.bin ]; then
+    if python3 -I tests/nvrampersist.py "$EMU" "$ROM" "$COOKIE" IOS/ios10.3.9.bin >/dev/null 2>&1; then
+        echo "PASS nvram-persist"
+        pass=$((pass + 1))
+    else
+        echo "FAIL nvram-persist (run tests/nvrampersist.py by hand for details)"
         fail=$((fail + 1))
     fi
 fi

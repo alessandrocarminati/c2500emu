@@ -14,6 +14,7 @@
 #include "cpu.h"
 #include "intc.h"
 #include "state.h"
+#include "dev/nvram.h"
 #include "dev/duart.h"
 #include "dev/flash.h"
 #include "dev/lance.h"
@@ -310,6 +311,7 @@ static void cmd_info(void)
 {
     intc_info(stdout);
     sysctl_info(stdout);
+    nvram_info(stdout);
     timer_info(stdout);
     duart_info(stdout);
     flash_info(stdout);

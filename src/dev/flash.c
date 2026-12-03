@@ -1,6 +1,11 @@
 /*
- * System flash: four Intel 28F008SA / 28F016SA chips interleaved on the byte
- * lanes (lane = address & 3, chip address = offset >> 2).
+ * System flash: one or two flash SIMMs ("banks"), each four Intel 28F008SA /
+ * 28F016SA chips interleaved on the byte lanes (lane = address & 3, chip
+ * address = offset within the SIMM >> 2). The second SIMM follows the first
+ * (size = SIMM size, doubled when the second SIMM is present; 8 MB SIMMs,
+ * so 16 MB maximum).
+ * The installed SIMMs are reported in the Cancun ASIC register, see
+ * flash_asic_bits().
  *
  * IOS identifies the chips by writing READ IDENTIFIER (0x90) and reading the
  * manufacturer code at chip address 0 (bus offset +0) and the device code at
@@ -34,6 +39,9 @@
 #include "cpu/musashi/m68k.h"
 
 #define LANES       4
+#define MAX_SIMMS   2
+#define FHDR_MAGIC  0xbad00b1e
+#define FHDR_SIZE   0x40      /* flash_fhdr_t: magic len cksum flags addr name[48] */
 #define BLOCK_SIZE  KB(64)     /* per chip */
 
 #define SR_READY    0x80
@@ -47,23 +55,27 @@ struct chip {
     uint8_t status;
 };
 
-static uint8_t    *mem;           /* interleaved bank contents */
-static uint32_t    bank_size;     /* bytes, all four chips */
+static uint8_t    *mem;           /* interleaved contents of all SIMMs */
+static uint32_t    bank_size;     /* bytes, all SIMMs */
+static uint32_t    simm_size;     /* bytes per SIMM (four chips) */
+static int         nsimms;
 static uint8_t     device_id;
-static struct chip chips[LANES];
+static struct chip chips[MAX_SIMMS * LANES];
 static bool        dirty;
 static unsigned    warned;
 
 int flash_init(uint32_t size_mb)
 {
     switch (size_mb) {
-    case 4: device_id = 0xa2; break;   /* 28F008SA, 1 MB per chip */
-    case 8: device_id = 0xa0; break;   /* 28F016SA, 2 MB per chip */
+    case 4:  device_id = 0xa2; nsimms = 1; break;   /* 28F008SA, 1 MB per chip */
+    case 8:  device_id = 0xa0; nsimms = 1; break;   /* 28F016SA, 2 MB per chip */
+    case 16: device_id = 0xa0; nsimms = 2; break;   /* two 8 MB SIMMs */
     default:
-        LOGE("flash", "flash size must be 4 or 8 MB");
+        LOGE("flash", "flash size must be 4, 8 or 16 MB");
         return -1;
     }
     bank_size = MB(size_mb);
+    simm_size = bank_size / (uint32_t)nsimms;
     mem = malloc(bank_size);
     if (!mem)
         return -1;
@@ -81,13 +93,51 @@ void flash_free(void)
 
 void flash_reset(void)
 {
-    for (int i = 0; i < LANES; i++) {
+    for (int i = 0; i < MAX_SIMMS * LANES; i++) {
         chips[i].mode = M_ARRAY;
         chips[i].status = SR_READY;
     }
 }
 
 bool flash_dirty(void) { return dirty; }
+
+/* A raw run-from-flash image (68020 a.out, magic 0407) without a flash
+ * file system header, as distributed by Cisco. */
+static bool is_raw_aout(const uint8_t *p, size_t n)
+{
+    return n >= 0x20 && p[0] == 0x00 && p[1] == 0x02 && p[2] == 0x01 && p[3] == 0x07;
+}
+
+long flash_image_need(const char *path)
+{
+    uint8_t hdr[4];
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return -1;
+    size_t n = fread(hdr, 1, sizeof hdr, f);
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fclose(f);
+    if (n == sizeof hdr && is_raw_aout(hdr, 0x20))
+        size += FHDR_SIZE;
+    return size;
+}
+
+/* Flash file system checksum: 16-bit
+ * big-endian words summed with end-around carry; the header stores its
+ * complement. */
+static uint16_t fs_checksum(const uint8_t *p, size_t len)
+{
+    uint64_t s = 0;          /* 8M words of 16 bits overflow 32 bits */
+    size_t i;
+    for (i = 0; i + 1 < len; i += 2)
+        s += (uint64_t)(p[i] << 8 | p[i + 1]);
+    if (len & 1)
+        s += (uint64_t)p[len - 1] << 8;
+    while (s >> 16)
+        s = (s & 0xffff) + (s >> 16);
+    return (uint16_t)~s;
+}
 
 int flash_load(const char *path)
 {
@@ -97,13 +147,51 @@ int flash_load(const char *path)
     size_t n = fread(mem, 1, bank_size, f);
     int extra = fgetc(f);
     fclose(f);
+    if (is_raw_aout(mem, n)) {
+        /* wrap it as the only file of a flash file system, as "copy tftp
+         * flash" would have written it */
+        if (n + FHDR_SIZE > bank_size || extra != EOF) {
+            LOGE("flash", "%s needs %zu bytes with its flash file header: more than the "
+                 "%u MB of flash (--flash-size 16 for two SIMMs)",
+                 path, n + FHDR_SIZE, bank_size >> 20);
+            return -1;
+        }
+        memmove(mem + FHDR_SIZE, mem, n);
+        memset(mem, 0xff, FHDR_SIZE);
+        const char *name = strrchr(path, '/');
+        name = name ? name + 1 : path;
+        uint16_t ck = fs_checksum(mem + FHDR_SIZE, n);
+        uint8_t *h = mem;
+        h[0] = 0xba; h[1] = 0xd0; h[2] = 0x0b; h[3] = 0x1e;
+        h[4] = (uint8_t)(n >> 24); h[5] = (uint8_t)(n >> 16); h[6] = (uint8_t)(n >> 8); h[7] = (uint8_t)n;
+        h[8] = (uint8_t)(ck >> 8); h[9] = (uint8_t)ck;
+        h[10] = h[11] = 0xff;                      /* flags: not deleted */
+        h[12] = h[13] = h[14] = h[15] = 0;         /* header at flash offset 0 */
+        size_t nl = strlen(name);
+        if (nl > 47)
+            nl = 47;
+        memcpy(h + 16, name, nl);
+        h[16 + nl] = 0;
+        LOGI("flash", "%s: raw image, %zu bytes, stored as flash file \"%.*s\" "
+             "(checksum %04x) in %u MB of flash", path, n, (int)nl, name, ck, bank_size >> 20);
+        return 0;
+    }
     if (extra != EOF) {
-        LOGE("flash", "%s is larger than the %u MB flash bank", path, bank_size >> 20);
+        LOGE("flash", "%s is larger than the %u MB of flash%s", path, bank_size >> 20,
+             bank_size < MB(16) ? " (--flash-size 16 for two SIMMs)" : "");
         return -1;
     }
-    LOGI("flash", "%s: %zu bytes in a %u MB bank%s", path, n, bank_size >> 20,
-         n >= 4 && be32(mem) == 0xbad00b1e ? " (flash file header found)" : "");
+    LOGI("flash", "%s: %zu bytes in %u MB of flash%s", path, n, bank_size >> 20,
+         n >= 4 && be32(mem) == FHDR_MAGIC ? " (flash file header found)" : "");
     return 0;
+}
+
+uint16_t flash_asic_bits(void)
+{
+    /* CANCUN_FLASH_SIMM_1/_2 (0x1000/0x0800) are low when the SIMM is
+     * present; CANCUN_FLASH_SIMM_SIZE (bits 10:9): 0=1 MB .. 3=8 MB */
+    unsigned code = simm_size >= MB(8) ? 3 : simm_size >= MB(4) ? 2 : simm_size >= MB(2) ? 1 : 0;
+    return (uint16_t)((nsimms < 2 ? 0x0800 : 0) | code << 9);
 }
 
 int flash_save(const char *path)
@@ -125,10 +213,15 @@ static uint8_t rev8(uint8_t v)
     return (uint8_t)((v & 0xaa) >> 1 | (v & 0x55) << 1);
 }
 
+static struct chip *chip_of(uint32_t off)
+{
+    return &chips[(off / simm_size) * LANES + (off & 3)];
+}
+
 static uint8_t lane_read(uint32_t off)
 {
-    struct chip *c = &chips[off & 3];
-    uint32_t caddr = off >> 2;
+    struct chip *c = chip_of(off);
+    uint32_t caddr = (off % simm_size) >> 2;
 
     switch (c->mode) {
     case M_ARRAY:
@@ -141,20 +234,21 @@ static uint8_t lane_read(uint32_t off)
     }
 }
 
-static void erase_block(int lane, uint32_t caddr)
+static void erase_block(uint32_t off, uint32_t caddr)
 {
+    uint32_t base = off - off % simm_size + (off & 3);   /* SIMM start + lane */
     uint32_t start = caddr & ~(BLOCK_SIZE - 1);
     for (uint32_t a = start; a < start + BLOCK_SIZE; a++)
-        mem[a * LANES + (uint32_t)lane] = 0xff;
+        mem[base + a * LANES] = 0xff;
     dirty = true;
 }
 
 static void lane_write(uint32_t off, uint8_t data)
 {
     uint8_t v = rev8(data);   /* what the chip sees */
-    int lane = (int)(off & 3);
-    struct chip *c = &chips[lane];
-    uint32_t caddr = off >> 2;
+    int lane = (int)(chip_of(off) - chips);   /* chip number, 0..7 */
+    struct chip *c = chip_of(off);
+    uint32_t caddr = (off % simm_size) >> 2;
 
     LOGD("flash", "chip %d: command %02x at chip addr %06x (mode %d) pc %08x", lane, v, caddr,
          c->mode, m68k_get_reg(NULL, M68K_REG_PPC));
@@ -162,7 +256,7 @@ static void lane_write(uint32_t off, uint8_t data)
     switch (c->mode) {
     case M_ERASE_SETUP:
         if (v == 0xd0) {
-            erase_block(lane, caddr);
+            erase_block(off, caddr);
             LOGD("flash", "chip %d: erased block at %06x", lane, caddr & ~(BLOCK_SIZE - 1));
         } else {
             c->status |= SR_ERASE_ERR | SR_PROG_ERR;   /* command sequence error */
@@ -232,8 +326,8 @@ void flash_state(state *s)
 void flash_info(FILE *fp)
 {
     static const char *modes[] = { "array", "id", "status", "erase-setup", "program-setup" };
-    fprintf(fp, "flash: %u MB bank,", bank_size >> 20);
-    for (int i = 0; i < LANES; i++)
+    fprintf(fp, "flash: %u MB, %d SIMM%s,", bank_size >> 20, nsimms, nsimms > 1 ? "s" : "");
+    for (int i = 0; i < nsimms * LANES; i++)
         fprintf(fp, " chip%d=%s/%02x", i, modes[chips[i].mode], chips[i].status);
     fprintf(fp, "%s\n", dirty ? " (modified)" : "");
 }

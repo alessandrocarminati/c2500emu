@@ -30,7 +30,7 @@ sets it later. *(legacy; observed: the ROM boots this way)*
 |---|---|---|
 | `00000000-00FFFFFF` | DRAM | Aliased modulo the installed size (4/8/16 MB). At or above the window programmed in system control reg 1, accesses bus-error: that is how the ROM sizes memory. *(legacy: write aliasing only; C port: reads alias too)* |
 | `01000000-01FFFFFF` | Boot ROM | Read-only; **writes bus-error**. Reads beyond the image return 0. *(observed: with 16 MB the ROM's sizing probe walks on in 16 MB steps, and only a fault at `010002b4` stops it before it writes into NVRAM. The original ignored ROM writes.)* |
-| `02000000-02007FFF` | NVRAM, 32 KB | Configuration register at offset 2 (the GUI showed "confreg" from `0x02000002`). |
+| `02000000-02007FFF` | NVRAM: Xicor X28C256 EEPROM, 32 KB, 64-byte pages, 5 ms write cycle with DATA polling *(observed: the ROM and IOS 10.3/12.1 write and poll it)* | Virtual configuration register: magic `0x1315` at offset 0, value at offset 2; the ROM uses `DEFAULT_CONFIG` = `0x0101` (RXBOOT) without the magic *(observed with `--confreg`)*. |
 | `02008000-0200FFFF` | — | Bus error. *(observed: the ROM probes `02008000` and expects a fault)* |
 | `02010000-023FFFFF` | On-board I/O | Registered devices below; other addresses read 0, writes ignored. |
 | `02400000-02FFFFFF` | — | Bus error. |
@@ -56,6 +56,17 @@ other mismatched widths fell through to empty memory.
 | `02130040` | `0x06` | LANCE #1 (Ethernet1) | 16-bit |
 
 ## System flash (`03000000`)
+
+One or two flash SIMMs of four chips each; the second follows the first.
+IOS sizes them from the Cancun ASIC register (`0x0211000A`, system control
+reg5): bit `0x1000` low = SIMM 1 present, bit `0x0800` low = SIMM 2
+present, bits 10:9 = SIMM size (0..3 = 1, 2, 4, 8 MB). The emulator's
+`0x6F48` meant one 8 MB SIMM; the bits now follow `--flash-size`.
+
+Flash file header (64 bytes): magic
+`0xBAD00B1E`, length, checksum, flags (`0xFFFF`; bit 0 cleared =
+deleted), header address, 48-byte name. The checksum is the complement of
+the 16-bit big-endian sum with end-around carry over the file data.
 
 *(observed in IOS 10.3(9) and the boot ROM)*
 
@@ -205,19 +216,20 @@ Board wiring *(observed in the c2511 boot ROM and IOS 10.3(9)/12.1(18))*:
   The resulting MAC is cookie bytes 2–7 for Ethernet0 (`0000.0c38.897e`)
   and +1 for Ethernet1, matching IOS's "bia".
 - **Interrupts:** both chips are on level 4, and system control reg3 tells
-  them apart. IOS 10.3(9) (`0x03134b46`) picks the bit by board type
-  (cookie byte 0):
-  - type `0x14` (dual Ethernet): Ethernet0 → bit 0, Ethernet1 → bit 1;
-  - any other type (the cookie here is `0x02`): Ethernet0 → bit 1.
-
-  The c2511 ROM's handler for bit 1 is hard-wired to the chip at
-  `0x02130000`.
+  them apart. IOS installs its level 4 wrapper by board type: a 2E2T wrapper
+  (mask `0x16`) for type `0x14`, a cristal wrapper (bits 0–3) for the
+  others. Ethernet0 is always bit 1, the second Ethernet of a 2E2T board
+  bit 4, serial bit 2. The c2511
+  ROM's handler for bit 1 is hard-wired to the chip at `0x02130000`.
+  *(The C port first put a 2514's Ethernets on bits 0/1, misread from IOS
+  10.3(9) code. Ethernet0's interrupt then never cleared and IOS hung in
+  the handler as soon as Ethernet0 interrupted.)*
 - **Second LANCE:** it must answer on the bus, because the ROM probes
   `0x02130040` without a bus-error guard. Its interrupt, however, has no
   handler with this ROM/cookie pair (RXBOOT sends a frame on it). It is
   therefore only wired up with `--eth1`. IOS still lists "2 Ethernet
-  interfaces". With a type-`0x14` cookie both ROMs in the repo hang, so a
-  real dual-Ethernet setup is unverified.
+  interfaces". With a type-`0x14` cookie (`--board 2514`) it is always
+  wired, and IOS 10.3(9) and 12.1(18) ping through both Ethernets.
 - **Reset lines:** reg2 holds per-interface reset lines (see the system
   control registers). Without them RXBOOT's still-running LANCE keeps
   polling a descriptor ring that IOS later reuses as heap, and IOS 12.x

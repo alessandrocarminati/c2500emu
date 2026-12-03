@@ -14,8 +14,9 @@ sources, notes and debugging logs are in `legacy/`. The C version uses the
 
 ## Run
 
+    cp nvram.bin my-nvram.bin        # the router writes to its NVRAM file
     ./c2500emu --rom IOS/BL.c2511.bin --cookie IOS/NVRAM.cookie.bin \
-               --nvram nvram.bin --flash IOS/ios10.3.9.bin
+               --board 2501 --nvram my-nvram.bin --flash IOS/ios10.3.9.bin
 
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
 quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
@@ -32,7 +33,7 @@ otherwise the emulator runs as fast as it can (about 15x real time).
                                     emulator with udp:5001:127.0.0.1:5000 to
                                     put both routers on the same segment
 
-Without `--eth0` the port has no cable. Give each instance its own cookie if
+Without `--eth0` the port has no cable. Give each instance its own `--mac` if
 they share a segment: the MAC address comes from cookie bytes 2-7.
 `tests/netpeer.py` is an end-to-end example (configures the router over a
 telnet console and pings both ways through the UDP backend).
@@ -62,7 +63,62 @@ debugging sessions scriptable. Run `./c2500emu --help`
 for all options (cycle limits, `--until` for scripting, breakpoints,
 instruction trace).
 
-NVRAM changes are not written back unless `--save-nvram` is given.
+## Configuration NVRAM
+
+The 32 KB configuration NVRAM of the 2500 is a Xicor X28C256 EEPROM, not
+battery-backed RAM. The emulator models the chip, and the `--nvram` file is
+its contents:
+
+- byte and page writes (up to 64 bytes in one page), each followed by a
+  5 ms internal write cycle, with DATA polling as IOS and the boot ROM
+  expect it;
+- every completed write cycle goes straight to the file, so `write
+  memory`, `config-register` and `--confreg` survive a restart, or the
+  emulator being killed;
+- a missing file is created, erased (all `0xFF`): a router with an empty
+  NVRAM;
+- `--nvram-readonly` keeps writes in memory only. Without `--nvram` the
+  chip has no file at all. `--save-nvram` is obsolete and ignored.
+
+The monitor's `info` shows the register, whether a configuration is saved,
+and any write cycle in progress.
+
+## Board identity (cookie) and configuration register
+
+The X24C44 cookie holds the board's identity:
+interface set (byte 0), vendor (1), Ethernet0 MAC (2-7),
+processor (8) and BCD serial number (16-19). Command-line options set these
+fields:
+
+    --board 2501|2514       interface set + processor (Cancun)
+    --mac 0000.0c38.897e    Ethernet0 MAC; IOS gives Ethernet1 the next one
+    --serial-number N       up to 8 digits
+    --save-cookie FILE      write the resulting 32-byte image
+
+With `--cookie FILE` the options override the file's fields; the file itself
+is not changed. Without `--cookie` the emulator starts from a blank cookie
+and fills it from the options. Missing fields default to a 2501 with MAC
+`0000.0c00.0001`, so give each instance its own `--mac` when they share a
+segment. The emulator logs the decoded cookie at start-up. It warns when
+`--serialN` is given on a board without that port.
+
+The cookie shipped in `IOS/` says "2 Ethernet" (type `0x02`), a board
+**without serial ports**: IOS lists no Serial interfaces and rejects
+`interface Serial0` in the configuration. Use `--board 2501` or `2514` with it.
+
+The configuration register is not in the cookie: on the 2500 it is a
+"virtual" register kept in NVRAM (magic `0x1315` at offset 0, value at
+offset 2), as IOS's `config-register` command sets it. `--confreg` sets it
+before the ROM starts:
+
+    --confreg 0x2100    ROM monitor (">" prompt)
+    --confreg 0x2101    boot ROM's RXBOOT image
+    --confreg 0x2102    boot IOS from flash
+    --confreg 0x2142    boot from flash, ignore the saved configuration
+
+An NVRAM without the magic (for example no `--nvram` at all) makes the
+ROM use `0x0101`, so it boots RXBOOT, as a real 2500 with erased NVRAM
+does. `--confreg` is written to the `--nvram` file like any other change.
 
 ## Status
 
@@ -77,12 +133,20 @@ NVRAM changes are not written back unless `--save-nvram` is given.
   boot in 4 MB.
 - Ethernet0 is a working LANCE: IOS 10.3 to 12.1 answer pings and ARP
   through a TAP device or the UDP backend, and two emulators can be wired
-  together. Ethernet1 answers but is only wired up with `--eth1`
-  (unverified). Serial0/1 (HD64570) work with `--board 2501`
+  together. Ethernet1 works on a `--board 2514` (IOS 10.3 and 12.1
+  tested). Serial0/1 (HD64570) work with `--board 2501`
   (or 2514) and `--serial0 udp:LPORT:HOST:RPORT`: two emulators back to back
   bring up Cisco HDLC and ping (IOS 10.3 and 12.1 tested).
-- Flash is four bit-reversed Intel 28F016SA chips; IOS identifies them and
-  reports "8192K bytes of processor board System flash (Read ONLY)".
+- Flash is one or two SIMMs of four bit-reversed Intel 28F016SA chips
+  (`--flash-size 4|8|16`; 16 = two 8 MB SIMMs, the 2500's maximum). The
+  SIMMs are reported in the Cancun ASIC register, so IOS shows "4096K",
+  "8192K" or "16384K bytes of processor board System flash". The size is
+  picked automatically when the image needs more than 8 MB.
+- `--flash` takes either a flash image with its `0xBAD00B1E` file header or
+  a raw image as Cisco distributes it (a.out); the emulator wraps a raw one
+  as the only file of the flash file system, with the les file system
+  checksum, as `copy tftp flash` would. IOS 12.2(32) (c2500-js-l, 16 MB)
+  boots this way with `-m 16`.
 
 `docs/hardware.md` describes the hardware as modelled, and where each piece
 of knowledge comes from.

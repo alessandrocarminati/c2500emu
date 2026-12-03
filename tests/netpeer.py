@@ -9,7 +9,8 @@ pings in both directions:
   router -> peer:  "ping 10.1.1.2" on the router console
   peer -> router:  ICMP echo requests sent from this script to 10.1.1.1
 
-Usage: netpeer.py EMULATOR ROM COOKIE IOS   (runs with an empty configuration)
+Usage: netpeer.py EMULATOR ROM COOKIE IOS [PORT [EMULATOR ARGS...]]
+(runs with an empty configuration; PORT is 0 or 1 for Ethernet0/1, default 0)
 Exit status 0 when both directions work.
 """
 import os
@@ -134,7 +135,7 @@ class Console:
                 self.buf += d
             except BlockingIOError:
                 pass
-            if until and until in self.buf:
+            if until and any(u in self.buf for u in (until if isinstance(until, tuple) else (until,))):
                 return True
         return False
 
@@ -149,6 +150,8 @@ class Console:
 
 def main():
     emu, rom, cookie, ios = sys.argv[1:5]
+    port = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+    extra = sys.argv[6:]
     # NVRAM with only the config register kept (0x2102 at offset 2, guarded
     # by 0xF0A5): no saved config, no enable password -> IOS setup dialog
     nvram = "/tmp/netpeer-nvram-%d.bin" % os.getpid()
@@ -162,7 +165,7 @@ def main():
 
     proc = subprocess.Popen([emu, "-q", "-r", rom, "-c", cookie, "-n", nvram, "-f", ios,
                              "--telnet", str(tport), "--telnet-wait",
-                             "--eth0", "udp:%d:127.0.0.1:%d" % (uemu, upeer)],
+                             "--eth%d" % port, "udp:%d:127.0.0.1:%d" % (uemu, upeer)] + extra,
                             stdin=subprocess.DEVNULL)
     ok = False
     try:
@@ -170,10 +173,12 @@ def main():
         if not con.read(peer, 150, b"configuration dialog? [yes"):
             print("FAIL: router did not boot to the setup dialog")
             return 1
-        con.cmd(peer, "no", until=b"Press RETURN", seconds=60)
+        con.cmd(peer, "no", until=(b"Press RETURN", b"terminate autoinstall?"), seconds=60)
+        if b"terminate autoinstall?" in con.buf:    # boards with serial ports
+            con.cmd(peer, "yes", until=b"Press RETURN", seconds=60)
         con.cmd(peer, "", until=b">", seconds=10)
         con.cmd(peer, "enable", until=b"#", seconds=10)
-        for line in ("configure terminal", "interface ethernet0",
+        for line in ("configure terminal", "interface ethernet%d" % port,
                      "ip address 10.1.1.1 255.255.255.0", "no shutdown", "end"):
             con.cmd(peer, line, until=b"#", seconds=10)
         con.read(peer, 8)             # let the interface come up
@@ -185,7 +190,7 @@ def main():
             peer.ping_router(seq)
             peer.pump(0.5)
         print("peer -> router: %d/5 echo replies" % peer.echo_replies)
-        con.cmd(peer, "show interface ethernet0", until=b"output buffer", seconds=10)
+        con.cmd(peer, "show interface ethernet%d" % port, until=b"output buffer", seconds=10)
         for l in con.buf.decode("latin1").splitlines():
             if any(k in l for k in ("line protocol", "Hardware", "packets input", "packets output")):
                 print("   ", l.strip())

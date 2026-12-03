@@ -13,15 +13,23 @@ typedef struct machine_config {
     const char *cookie_path;     /* optional */
     int         rom_scrambled;   /* -1 auto, 0 plain, 1 scrambled */
     uint32_t    ram_mb;          /* 4, 8 or 16 */
-    bool        save_nvram;      /* write NVRAM back on exit */
-    uint32_t    flash_mb;        /* 4 or 8 */
+    bool        nvram_readonly;  /* keep EEPROM writes in memory only */
+    uint32_t    flash_mb;        /* 4, 8 or 16; 0 = from the image */
     bool        save_flash;      /* write flash back on exit */
     bool        watchdog_reset;
     bool        realtime;        /* throttle to wall-clock speed */
     uint32_t    timer_cycles_per_tick;
     const char *eth[2];          /* network backend specs, NULL = none */
     const char *serial[2];       /* serial backend specs, NULL = no cable */
-    int         board;           /* 0 = as in the cookie, else 2501, 2514 */
+    /* Cookie (board identity). Without cookie_path the cookie starts zeroed
+     * and is built from these; with it, the ones given override the file. */
+    int         board;           /* 0 = not given, else 2501, 2514 */
+    bool        has_mac;
+    uint8_t     mac[6];          /* Ethernet0; IOS derives Ethernet1 as +1 */
+    bool        has_serial_number;
+    uint32_t    serial_number;   /* 8 BCD digits */
+    const char *save_cookie;     /* write the resulting cookie here, or NULL */
+    int         confreg;         /* -1 = as in NVRAM, else the value to store */
 
     /* run control */
     uint64_t    max_cycles;      /* 0 = unlimited */

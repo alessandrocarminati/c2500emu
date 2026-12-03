@@ -161,11 +161,80 @@ int cookie_load(const char *path)
 const io_region *cookie_region(void) { return &region; }
 uint8_t cookie_board_type(void) { return (uint8_t)(c.stored[0] >> 8); }
 
+void cookie_set_byte(int off, uint8_t v)
+{
+    uint16_t *w = &c.stored[off / 2];
+    if (off & 1)
+        *w = (uint16_t)((*w & 0xff00) | v);
+    else
+        *w = (uint16_t)((*w & 0x00ff) | v << 8);
+    c.ram[off / 2] = *w;
+}
+
 void cookie_set_board(uint8_t interfaces, uint8_t processor)
 {
-    c.stored[0] = (uint16_t)((c.stored[0] & 0x00ff) | interfaces << 8);
-    c.stored[4] = (uint16_t)((c.stored[4] & 0x00ff) | processor << 8);   /* byte 8 */
-    memcpy(c.ram, c.stored, sizeof c.ram);
+    cookie_set_byte(0, interfaces);
+    cookie_set_byte(8, processor);
+}
+
+void cookie_set_mac(const uint8_t mac[6])
+{
+    for (int i = 0; i < 6; i++)
+        cookie_set_byte(2 + i, mac[i]);
+}
+
+void cookie_set_serial_number(uint32_t bcd)
+{
+    for (int i = 0; i < 4; i++)
+        cookie_set_byte(16 + i, (uint8_t)(bcd >> (24 - 8 * i)));
+}
+
+int cookie_save(const char *path)
+{
+    uint8_t buf[32];
+    for (int i = 0; i < 16; i++) {
+        buf[2 * i] = (uint8_t)(c.stored[i] >> 8);
+        buf[2 * i + 1] = (uint8_t)c.stored[i];
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return -1;
+    size_t n = fwrite(buf, 1, sizeof buf, f);
+    return (fclose(f) != 0 || n != sizeof buf) ? -1 : 0;
+}
+
+/* INTERFACE_* values seen on 2500 boards */
+static const struct { uint8_t type; const char *name; int serials; } boards[] = {
+    { 0x01, "1E1T",   1 }, { 0x02, "2E",     0 }, { 0x03, "1R1T",   1 },
+    { 0x04, "1R1E",   0 }, { 0x05, "2R",     0 }, { 0x06, "1E1B",   0 },
+    { 0x07, "1E2T",   2 }, { 0x08, "1R2T",   2 }, { 0x09, "1E1T1B", 1 },
+    { 0x0a, "1R1T1B", 1 }, { 0x0b, "1E2T1B", 2 }, { 0x0c, "1R2T1B", 2 },
+    { 0x0d, "1R1B",   0 }, { 0x0e, "1E2T8A", 2 }, { 0x0f, "1R2T8A", 2 },
+    { 0x12, "1R2T1E", 2 }, { 0x13, "2R2T",   2 }, { 0x14, "2E2T",   2 },
+};
+
+int cookie_serial_ports(void)
+{
+    for (size_t i = 0; i < sizeof boards / sizeof boards[0]; i++)
+        if (boards[i].type == cookie_board_type())
+            return boards[i].serials;
+    return 0;
+}
+
+void cookie_describe(void)
+{
+    uint8_t b[32];
+    const char *name = "unknown";
+    for (int i = 0; i < 16; i++) {
+        b[2 * i] = (uint8_t)(c.stored[i] >> 8);
+        b[2 * i + 1] = (uint8_t)c.stored[i];
+    }
+    for (size_t i = 0; i < sizeof boards / sizeof boards[0]; i++)
+        if (boards[i].type == b[0])
+            name = boards[i].name;
+    LOGI("cookie", "interfaces %02x (%s: E=Ethernet R=Token Ring T=serial B=BRI), "
+         "vendor %02x, processor %02x, MAC %02x%02x.%02x%02x.%02x%02x, serial %02x%02x%02x%02x",
+         b[0], name, b[1], b[8], b[2], b[3], b[4], b[5], b[6], b[7], b[16], b[17], b[18], b[19]);
 }
 
 void cookie_state(state *s)
