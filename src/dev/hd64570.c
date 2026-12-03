@@ -421,6 +421,15 @@ void hd64570_reset(void)
 
 void hd64570_init(void) { hd64570_reset(); }
 void hd64570_attach(int chan, netdev *n) { nets[chan] = n; }
+
+void hd64570_cable_changed(int chan)
+{
+    /* DCD/DSR/CTS follow the cable: tell IOS with a modem-change interrupt,
+     * as unplugging or plugging a real cable would */
+    if (s.dev_out[chan] & DEV_INT_ENB)
+        s.modem_pending[chan] = true;
+    update_irq();
+}
 const io_region *hd64570_region(void) { return &region; }
 const io_region *hd64570_devreg_region(void) { return &devreg; }
 

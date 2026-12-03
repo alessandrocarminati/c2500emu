@@ -33,7 +33,11 @@ otherwise the emulator runs as fast as it can (about 15x real time).
                                     emulator with udp:5001:127.0.0.1:5000 to
                                     put both routers on the same segment
 
-Without `--eth0` the port has no cable. Give each instance its own `--mac` if
+Without `--eth0` the port has no cable. Cables can also be plugged,
+swapped or pulled while the router runs: `Ctrl-] d`, then for example
+`link eth0 udp:5000:127.0.0.1:5001`, `link serial1 none`, and `c` to
+continue. IOS sees it like a real cable change (a serial port raises its
+modem-change interrupt). Give each instance its own `--mac` if
 they share a segment: the MAC address comes from cookie bytes 2-7.
 `tests/netpeer.py` is an end-to-end example (configures the router over a
 telnet console and pings both ways through the UDP backend).
@@ -51,6 +55,8 @@ terminal) enters a gdb-like monitor:
     (c2500) bt / hist           A6 frame backtrace, last executed instructions
     (c2500) info                device state (interrupts, timer, DUART, flash...)
     (c2500) save f / load f     whole-machine snapshot (also --load-state f)
+    (c2500) link                list the ports and their cables
+    (c2500) link eth0 tap:tap0  plug, swap or unplug (none) a cable, then "c"
 
 `help` lists everything; an empty line repeats step/next/x/dis. Memory views
 never touch device registers (they read as `ff`).

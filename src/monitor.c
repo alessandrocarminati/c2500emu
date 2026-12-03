@@ -48,6 +48,10 @@ static const char help_text[] =
 "  bt                    backtrace through the A6 frame chain\n"
 "  hist [N]              last N executed instructions (default 16, max 64)\n"
 "  info                  device state\n"
+"Cables (take effect on continue):\n"
+"  link                  list the ports and what is attached\n"
+"  link PORT SPEC        attach SPEC to PORT (eth0 eth1 serial0 serial1):\n"
+"                        none, udp:LPORT:HOST:RPORT, tap:NAME (Ethernet only)\n"
 "  poke ADDR VALUE [b|w|l]  write memory through the bus (default l)\n"
 "Snapshots and tracing:\n"
 "  save FILE, load FILE  save / restore the whole machine\n"
@@ -446,6 +450,14 @@ enum stop_reason monitor_session(enum stop_reason why)
             history(argc > 1 ? atoi(argv[1]) : 16);
         } else if (!strcmp(c, "info")) {
             cmd_info();
+        } else if (!strcmp(c, "link")) {
+            if (argc == 1)
+                machine_links_info(stdout);
+            else if (argc == 3) {
+                if (machine_set_link(argv[1], argv[2]) == 0)
+                    machine_links_info(stdout);
+            } else
+                printf("usage: link [PORT SPEC]\n");
         } else if (!strcmp(c, "poke")) {
             cmd_poke(argc, argv);
         } else if (!strcmp(c, "save")) {

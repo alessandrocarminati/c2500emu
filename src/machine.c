@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <signal.h>
 #include <time.h>
 #include "machine.h"
@@ -239,6 +240,69 @@ int machine_init(const machine_config *c)
     machine_reset();
     clock_gettime(CLOCK_MONOTONIC, &t_start);
     return 0;
+}
+
+/* port name -> kind ('e' or 's') and unit, -1 if unknown */
+static int parse_port(const char *p, char *kind)
+{
+    static const char *eth[] = { "ethernet", "eth", "e" };
+    static const char *ser[] = { "serial", "s" };
+    for (int k = 0; k < 2; k++) {
+        const char **names = k ? ser : eth;
+        int n = k ? 2 : 3;
+        for (int j = 0; j < n; j++) {
+            size_t l = strlen(names[j]);
+            if (!strncasecmp(p, names[j], l) && (p[l] == '0' || p[l] == '1') && !p[l + 1]) {
+                *kind = k ? 's' : 'e';
+                return p[l] - '0';
+            }
+        }
+    }
+    return -1;
+}
+
+int machine_set_link(const char *port, const char *spec)
+{
+    char kind;
+    int u = parse_port(port, &kind);
+    if (u < 0) {
+        LOGE("machine", "unknown port '%s' (eth0, eth1, serial0, serial1)", port);
+        return -1;
+    }
+    if (kind == 's' && !strncmp(spec, "tap:", 4)) {
+        LOGE("machine", "serial ports carry HDLC frames: use none or udp:, not tap:");
+        return -1;
+    }
+    netdev *n = net_open(spec);          /* open first: keep the old one on error */
+    if (!n)
+        return -1;
+    if (kind == 'e') {
+        net_close(nets[u]);
+        nets[u] = n;
+        lance_attach(u, n);
+        if (u == 1)
+            lance_irq_enable(1, net_connected(n) || cookie_board_type() == 0x14);
+        LOGI("machine", "Ethernet%d: %s", u, net_describe(n));
+    } else {
+        net_close(serials[u]);
+        serials[u] = n;
+        hd64570_attach(u, n);
+        hd64570_cable_changed(u);
+        if (net_connected(n) && cookie_serial_ports() <= u)
+            LOGW("machine", "Serial%d: the board (cookie type %02x) has no such port",
+                 u, cookie_board_type());
+        LOGI("machine", "Serial%d: %s", u, net_describe(n));
+    }
+    return 0;
+}
+
+void machine_links_info(FILE *fp)
+{
+    for (int i = 0; i < 2; i++)
+        fprintf(fp, "Ethernet%d  %s\n", i, net_describe(nets[i]));
+    for (int i = 0; i < 2; i++)
+        fprintf(fp, "Serial%d    %s%s\n", i, net_describe(serials[i]),
+                cookie_serial_ports() <= i ? "  (board has no such port)" : "");
 }
 
 uint64_t machine_cycles(void)

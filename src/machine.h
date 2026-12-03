@@ -62,6 +62,11 @@ void machine_request_quit(void);
 
 /* Exact emulated time in CPU cycles, valid inside device handlers too. */
 uint64_t machine_cycles(void);
+/* Replace the backend of a port at run time ("cable swap").
+ * port: eth0/eth1/serial0/serial1 (also e0, s1, ethernet0, ...);
+ * spec: as --eth0 / --serial0. 0 on success, -1 (logged) on error. */
+int  machine_set_link(const char *port, const char *spec);
+void machine_links_info(FILE *fp);
 
 /* Board reset: devices only (RESET instruction) or devices + CPU. */
 void machine_reset_devices(void);

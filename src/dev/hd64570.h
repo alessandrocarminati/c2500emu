@@ -12,6 +12,9 @@
 void hd64570_init(void);
 void hd64570_reset(void);
 void hd64570_attach(int chan, netdev *n);   /* NULL = no cable */
+/* After attaching another backend at run time: raise the modem-change
+ * interrupt so IOS sees the new line state. */
+void hd64570_cable_changed(int chan);
 void hd64570_step(void);                    /* transmit DMA, every slice */
 void hd64570_poll_rx(void);                 /* host -> receive DMA */
 /* Bits for system control reg3: 0x0004 (network C, level 4) and
