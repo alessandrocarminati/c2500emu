@@ -11,6 +11,9 @@ void timer_reset(void);
 /* Bring the counters up to date (call once per slice). Returns true if the
  * watchdog expired and a board reset was requested. */
 bool timer_advance(void);
+/* Cycles until the next timer interrupt or watchdog expiry, UINT64_MAX if
+ * none is due (idle skipping). */
+uint64_t timer_cycles_to_event(void);
 const io_region *timer_region(void);
 void timer_info(FILE *fp);
 

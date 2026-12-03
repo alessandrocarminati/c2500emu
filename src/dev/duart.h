@@ -9,7 +9,9 @@ void duart_init(uint32_t cpu_hz);
 void duart_reset(void);
 /* Advance time, move host input into the console FIFO, update the IRQ. */
 void duart_advance(uint64_t cycles);
-void duart_send_break(void);   /* break condition on the console line */
+void duart_send_break(void);
+/* The counter/timer is running with its interrupt enabled. */
+bool duart_timed_event(void);   /* break condition on the console line */
 const io_region *duart_region(void);
 void duart_info(FILE *fp);
 

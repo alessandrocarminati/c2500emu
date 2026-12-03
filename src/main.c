@@ -50,6 +50,12 @@ static void usage(FILE *fp)
 "      --telnet PORT       console on telnet 127.0.0.1:PORT instead of stdio\n"
 "      --telnet-wait       with --telnet, wait for a client before starting\n"
 "      --realtime          do not run faster than real time\n"
+"      --idle on|off|auto  skip the time IOS spends idle in its scheduler loop\n"
+"                          (found automatically); saves host CPU with --realtime.\n"
+"                          auto (default): on with --realtime only, since without\n"
+"                          it idle routers would race ahead of busy ones\n"
+"      --idle-pc ADDR      use this idle loop PC (as found by the automatic search\n"
+"                          or the monitor's \"idle find\") instead of searching\n"
 "\n"
 "Network:\n"
 "      --serial0 SPEC, --serial1 SPEC   serial backend: none (no cable) or\n"
@@ -130,7 +136,7 @@ int main(int argc, char **argv)
 {
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
            OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
-           OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME,
+           OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE };
     static const struct option opts[] = {
@@ -156,6 +162,8 @@ int main(int argc, char **argv)
         { "telnet",        required_argument, 0, OPT_TELNET },
         { "telnet-wait",   no_argument,       0, OPT_TELNET_WAIT },
         { "realtime",      no_argument,       0, OPT_REALTIME },
+        { "idle",          required_argument, 0, OPT_IDLE },
+        { "idle-pc",       required_argument, 0, OPT_IDLE_PC },
         { "debug",         no_argument,       0, OPT_DEBUG },
         { "eth0",          required_argument, 0, OPT_ETH0 },
         { "eth1",          required_argument, 0, OPT_ETH1 },
@@ -179,6 +187,7 @@ int main(int argc, char **argv)
         .ram_mb = 8,
         .flash_mb = 0,                 /* auto: 8, or 16 if the image needs it */
         .confreg = -1,
+        .idle = -1,
         .timer_cycles_per_tick = 20,   /* 1 MHz timer clock: IOS programs 4000 for its 4 ms tick */
     };
     const char *log_path = NULL;
@@ -244,6 +253,28 @@ int main(int argc, char **argv)
             break;
         case OPT_TELNET_WAIT: telnet_wait = true; break;
         case OPT_REALTIME:    cfg.realtime = true; break;
+        case OPT_IDLE_PC: {                      /* hex, with or without 0x */
+            char *end;
+            unsigned long v = strtoul(optarg, &end, 16);
+            if (!*optarg || *end || !v || v > 0xffffffffUL) {
+                fprintf(stderr, "invalid idle PC: %s\n", optarg);
+                return 1;
+            }
+            cfg.idle_pc = (uint32_t)v;
+            break;
+        }
+        case OPT_IDLE:
+            if (!strcmp(optarg, "on"))
+                cfg.idle = 1;
+            else if (!strcmp(optarg, "off"))
+                cfg.idle = 0;
+            else if (!strcmp(optarg, "auto"))
+                cfg.idle = -1;
+            else {
+                fprintf(stderr, "--idle: expected on, off or auto\n");
+                return 1;
+            }
+            break;
         case OPT_DEBUG:       debug = true; break;
         case OPT_ETH0:        cfg.eth[0] = optarg; break;
         case OPT_ETH1:        cfg.eth[1] = optarg; break;

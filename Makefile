@@ -8,7 +8,7 @@ LDLIBS  += -lm
 BUILD   := build
 MUSASHI := src/cpu/musashi
 
-APP_SRC := src/main.c src/machine.c src/bus.c src/cpu.c src/intc.c src/loader.c src/log.c src/state.c src/monitor.c \
+APP_SRC := src/main.c src/machine.c src/bus.c src/cpu.c src/intc.c src/loader.c src/log.c src/state.c src/monitor.c src/idle.c \
            src/dev/sysctl.c src/dev/nvram.c src/dev/cookie.c src/dev/timer.c \
            src/dev/duart.c src/dev/flash.c src/dev/lance.c src/dev/hd64570.c src/host/console.c src/host/net.c
 APP_OBJ := $(APP_SRC:src/%.c=$(BUILD)/%.o)

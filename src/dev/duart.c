@@ -251,6 +251,11 @@ void duart_advance(uint64_t cycles)
     update_irq();
 }
 
+bool duart_timed_event(void)
+{
+    return d.ctr_running && (d.imr & ISR_CTR);
+}
+
 void duart_send_break(void)
 {
     struct channel *a = &d.ch[0];

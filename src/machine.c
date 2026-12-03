@@ -10,6 +10,7 @@
 #include "bus.h"
 #include "cpu.h"
 #include "intc.h"
+#include "idle.h"
 #include "loader.h"
 #include "dev/cookie.h"
 #include "dev/duart.h"
@@ -72,6 +73,7 @@ void machine_reset_devices(void)
     hd64570_reset();
     flash_reset();
     intc_reset();
+    idle_reset();
 }
 
 void machine_reset(void)
@@ -121,6 +123,7 @@ int machine_init(const machine_config *c)
     }
 
     nvram_init(machine_cycles, CPU_HZ);
+    idle_init(cfg.idle > 0 || (cfg.idle < 0 && cfg.realtime), cfg.idle_pc, machine_cycles, CPU_HZ);
     if (!cfg.nvram_path)
         LOGI("machine", "no --nvram: the configuration EEPROM is not backed by a file, "
              "changes are lost on exit");
@@ -310,6 +313,20 @@ uint64_t machine_cycles(void)
     return total_cycles + (uint64_t)cpu_slice_cycles();
 }
 
+/* IOS is idle in its scheduler loop: let time run to the next event, unless
+ * something must happen before it. Returns the cycles skipped. */
+static uint64_t idle_skip(void)
+{
+    if (intc_level() != 0 || nvram_busy() || duart_timed_event())
+        return 0;
+    uint64_t n = timer_cycles_to_event();
+    if (n == UINT64_MAX || n == 0)
+        return 0;
+    if (cfg.max_cycles && total_cycles + n > cfg.max_cycles)
+        n = cfg.max_cycles > total_cycles ? cfg.max_cycles - total_cycles : 0;
+    return n;
+}
+
 static const char *eol(void) { return console_is_raw() ? "\r\n" : "\n"; }
 
 #define RUNNING ((enum stop_reason)-1)
@@ -320,6 +337,16 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
     static unsigned slices;
     int done = cpu_run(cycles);
     total_cycles += (uint64_t)done;
+    uint64_t advanced = (uint64_t)done;
+    bool skipped = false;
+    if (idle_skip_pending) {
+        idle_skip_pending = false;
+        uint64_t n = poll_host ? idle_skip() : 0;
+        idle_skipped(n);
+        total_cycles += n;
+        advanced += n;
+        skipped = n != 0;
+    }
 
     uint32_t pc;
     if (cpu_breakpoint_hit(&pc)) {
@@ -329,7 +356,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
 
     if (timer_advance())
         machine_reset();
-    duart_advance((uint64_t)done);
+    duart_advance(advanced);
     lance_step();
     hd64570_step();
     nvram_step();
@@ -342,7 +369,8 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
     }
     if (quit_requested)
         return STOP_QUIT;
-    if (poll_host && ++slices % POLL_SLICES == 0) {
+    if (poll_host && (++slices % POLL_SLICES == 0 || skipped)) {
+        idle_poll();
         if (cfg.realtime)
             pace();
         lance_poll_rx();
@@ -448,4 +476,6 @@ void machine_shutdown(void)
 void machine_state(state *s)
 {
     state_field(s, "cycles", &total_cycles, sizeof total_cycles);
+    if (state_loading(s))
+        idle_reset();
 }

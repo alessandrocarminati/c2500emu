@@ -137,6 +137,23 @@ static void timer_write16(void *o, uint32_t off, uint16_t v)
     }
 }
 
+uint64_t timer_cycles_to_event(void)
+{
+    sync();
+    uint64_t into = t.now() - t.last;          /* < one tick */
+    uint64_t best = UINT64_MAX;
+    if (t.reload2 && t.reload2 != 1) {
+        uint64_t c = t.count[2] ? t.count[2] : 0x10000u;
+        best = c * t.cycles_per_tick - into;
+    }
+    if (t.wd_armed && (t.control & 0x40)) {
+        uint64_t w = (uint64_t)(t.count[0] ? t.count[0] : 1) * t.cycles_per_tick - into;
+        if (w < best)
+            best = w;
+    }
+    return best;
+}
+
 bool timer_advance(void)
 {
     sync();

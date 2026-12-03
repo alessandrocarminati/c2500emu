@@ -13,7 +13,8 @@ void nvram_init(uint64_t (*clock)(void), uint32_t cpu_hz);
  * cycles go to the file at once unless readonly. 0 on success. */
 int  nvram_open(const char *path, bool readonly);
 void nvram_step(void);    /* finish write cycles that have timed out */
-void nvram_close(void);   /* complete a pending cycle and close the file */
+void nvram_close(void);
+bool nvram_busy(void);      /* a page load or write cycle is in progress */   /* complete a pending cycle and close the file */
 const io_region *nvram_region(void);
 void nvram_info(FILE *fp);
 /* Virtual configuration register: magic 0x1315 at offset 0, value at 2.

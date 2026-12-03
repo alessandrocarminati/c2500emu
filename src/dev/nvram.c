@@ -201,6 +201,8 @@ void nvram_step(void)
         advance(now());
 }
 
+bool nvram_busy(void) { return e.st != IDLE; }
+
 void nvram_close(void)
 {
     if (e.st != IDLE)     /* power off mid-cycle: let the cycle finish */

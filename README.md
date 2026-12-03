@@ -23,7 +23,38 @@ quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 `--telnet 2001` serves the console on `telnet 127.0.0.1 2001` (add
 `--telnet-wait` to start only once a client connects); stop the emulator
 with Ctrl-C. `--realtime` keeps emulated time in step with the wall clock;
-otherwise the emulator runs as fast as it can (about 15x real time).
+otherwise the emulator runs as fast as it can (about 15x real time) and
+uses a whole host core.
+
+With `--realtime` the emulator also skips the time IOS spends idle. IOS
+has no halt instruction: an idle router loops in its scheduler. A few
+seconds after boot the emulator finds that loop by itself, logs "IOS idle
+loop found at ...", and then lets emulated time jump to the next timer
+interrupt whenever the loop has nothing to do. IOS's clock is unaffected,
+and an idle router drops from about 12% of a host core to about 2%.
+`--idle off` disables this; `--idle on` also enables it without
+`--realtime`. Then idle routers race ahead of busy ones, which breaks
+keepalives between linked emulators.
+
+The search knows the boot has two phases: the boot ROM (System Bootstrap
+and RXBOOT, a small IOS with its own idle loop) first, then the system
+image it starts. When the configuration register boots an image (boot
+field 2-F), the search waits until the image runs and ignores ROM
+addresses; with boot field 0 or 1 the ROM is the final system and its
+loop is used.
+
+The loop's address (the "idle PC") is a plain number per IOS image, and
+the log line that reports it gives the `--idle-pc` option to reuse it. Once
+known, `--idle-pc 0x0328088a` uses it directly, with no search (it is still
+checked before use). In the monitor (`Ctrl-] d`):
+
+    (c2500) idle                 state, PC in use or last found, % skipped
+    (c2500) idle find            survey on continue; logs "survey: idle PC is 0x..."
+    (c2500) idle pc 0328088a     use this PC
+    (c2500) idle on / idle off   skip idle time or not
+
+`idle find` also works with skipping off: run it while the router sits at
+a prompt, and note the PC for later runs of that image.
 
 ## Networking
 

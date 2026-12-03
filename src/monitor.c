@@ -15,6 +15,7 @@
 #include "intc.h"
 #include "state.h"
 #include "dev/nvram.h"
+#include "idle.h"
 #include "dev/duart.h"
 #include "dev/flash.h"
 #include "dev/lance.h"
@@ -48,6 +49,11 @@ static const char help_text[] =
 "  bt                    backtrace through the A6 frame chain\n"
 "  hist [N]              last N executed instructions (default 16, max 64)\n"
 "  info                  device state\n"
+"Idle skipping (see --idle):\n"
+"  idle                  state and idle PC\n"
+"  idle find             survey for the idle loop on continue, log its PC\n"
+"  idle pc ADDR          use ADDR as the idle loop PC\n"
+"  idle on|off           skip idle time or not\n"
 "Cables (take effect on continue):\n"
 "  link                  list the ports and what is attached\n"
 "  link PORT SPEC        attach SPEC to PORT (eth0 eth1 serial0 serial1):\n"
@@ -316,6 +322,7 @@ static void cmd_info(void)
     intc_info(stdout);
     sysctl_info(stdout);
     nvram_info(stdout);
+    idle_info(stdout);
     timer_info(stdout);
     duart_info(stdout);
     flash_info(stdout);
@@ -450,6 +457,21 @@ enum stop_reason monitor_session(enum stop_reason why)
             history(argc > 1 ? atoi(argv[1]) : 16);
         } else if (!strcmp(c, "info")) {
             cmd_info();
+        } else if (!strcmp(c, "idle")) {
+            uint32_t ipc;
+            if (argc == 1)
+                idle_info(stdout);
+            else if (!strcmp(argv[1], "find")) {
+                idle_survey();
+                printf("survey starts on continue; the result is logged\n");
+            } else if (!strcmp(argv[1], "on") || !strcmp(argv[1], "off")) {
+                idle_enable(argv[1][1] == 'n');
+                idle_info(stdout);
+            } else if (!strcmp(argv[1], "pc") && argc == 3 && parse_expr(argv[2], &ipc)) {
+                idle_set_pc(ipc);
+                idle_info(stdout);
+            } else
+                printf("usage: idle [find | on | off | pc ADDR]\n");
         } else if (!strcmp(c, "link")) {
             if (argc == 1)
                 machine_links_info(stdout);

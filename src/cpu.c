@@ -3,6 +3,7 @@
  */
 #include <string.h>
 #include <strings.h>
+#include "idle.h"
 #include "cpu.h"
 #include "bus.h"
 #include "machine.h"
@@ -112,6 +113,8 @@ static inline uint32_t do_read(uint32_t a, int size, bool fetch)
         raise_bus_error(f.addr, size, false, fetch, true);
     if (n_watch && !fetch)
         watch_check(a, size, false, v);
+    if (idle_mem_watch && !fetch)
+        idle_mem(a);
     return v;
 }
 
@@ -120,6 +123,8 @@ static inline void do_write(uint32_t a, int size, uint32_t v)
     bus_fault f = { 0 };
     if (n_watch)
         watch_check(a, size, true, v);
+    if (idle_mem_watch)
+        idle_mem(a);
     bus_write(a, size, v, &f);
     if (f.faulted) {
         raise_bus_error(f.addr, size, true, false, true);
@@ -263,6 +268,11 @@ void c2500_instr_hook(unsigned int pc)
             }
         }
     }
+
+    if (idle_profiling)
+        idle_profile(pc);
+    else if (pc == idle_watch_pc)
+        idle_hit();
 
     n_insn++;
     history[hist_pos++ % HISTORY] = pc;
