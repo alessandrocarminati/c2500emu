@@ -1,0 +1,46 @@
+#!/bin/sh
+# pre-push hook: keep Cisco boot ROMs and IOS images off public remotes.
+# Installed by scripts/install-hooks.sh (core.hooksPath = scripts/hooks).
+#
+# A remote is public when `git config remote.<name>.public` is true, or when
+# that setting is absent and its URL is on github.com, gitlab.com,
+# bitbucket.org or codeberg.org. For a public remote the hook
+#   - refuses any ref named *downstream* (the branch that holds the images);
+#   - runs scripts/ios-guard.py on every commit the push would publish.
+# It fails closed: if the check cannot run, the push is refused.
+remote=$1
+url=$2
+
+public=$(git config --type=bool --get "remote.$remote.public" 2>/dev/null)
+if [ -z "$public" ]; then
+    case $url in
+    *github.com*|*gitlab.com*|*bitbucket.org*|*codeberg.org*) public=true ;;
+    *) public=false ;;
+    esac
+fi
+[ "$public" = true ] || exit 0
+
+top=$(git rev-parse --show-toplevel) || exit 1
+guard=$top/scripts/ios-guard.py
+if [ ! -f "$guard" ] || ! command -v python3 >/dev/null 2>&1; then
+    echo "ios-guard: cannot run $guard (python3 needed); push to public remote $remote refused" >&2
+    exit 1
+fi
+
+status=0
+while read -r lref lsha rref rsha; do
+    case $lsha in *[!0]*) ;; *) continue ;; esac      # branch deletion
+    case "$lref $rref" in
+    *downstream*)
+        echo "ios-guard: refusing to push $lref -> $rref to public remote $remote ($url):" >&2
+        echo "           downstream holds the Cisco image library and stays private." >&2
+        status=1
+        continue ;;
+    esac
+    # Commits already on this remote are public anyway; check only the rest.
+    set -- "$lsha" --not --remotes="$remote"
+    case $rsha in *[!0]*) git cat-file -e "$rsha^{commit}" 2>/dev/null && set -- "$@" "$rsha" ;; esac
+    echo "ios-guard: checking $lref -> $remote $rref" >&2
+    python3 -I "$guard" "$@" >&2 || status=1
+done
+exit $status

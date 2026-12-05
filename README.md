@@ -12,6 +12,15 @@ sources, notes and debugging logs are in `legacy/`. The C version uses the
     make            # builds ./c2500emu (C11, no dependencies)
     make test       # boot regression tests (QUICK=1 skips the IOS boot)
 
+## Images
+
+The boot ROM and IOS images are Cisco's and are not distributed here: put
+your own copies in `IOS/` (names in [IOS/README.md](IOS/README.md)). Tests
+whose images are missing are skipped.
+
+Contributors: run `scripts/install-hooks.sh` once per clone. Its pre-push
+hook refuses to publish Cisco images (`make check-ios` runs the same scan).
+
 ## Run
 
     cp nvram.bin my-nvram.bin        # the router writes to its NVRAM file

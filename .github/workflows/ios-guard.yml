@@ -1,0 +1,15 @@
+# Second line of defence behind the pre-push hook: fail loudly if Cisco
+# boot ROM or IOS images ever reach this public repository.
+name: ios-guard
+on:
+  push:
+  pull_request:
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan the whole history for Cisco images
+        run: python3 scripts/ios-guard.py HEAD

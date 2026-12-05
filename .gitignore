@@ -5,3 +5,4 @@ machine_state/*
 build/
 c2500emu
 udpswitch
+!IOS/README.md

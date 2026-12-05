@@ -1,0 +1,9 @@
+# Blobs that may be published although they are large binaries or live
+# under IOS/. Format: <git blob id> <path>   (git hash-object FILE)
+# Use '*' as id only for text files whose content may change freely.
+# Add only files that are free to publish: never a Cisco ROM or image.
+f5c75caa0e8af07a17b2a9df4d13eb900319756b IOS/BL.Cusrom.bin    # custom test ROM
+a94842446f5b5015e18d65a0efaebf65ae64427c IOS/NVRAM.cookie.bin    # 32-byte board cookie
+c7c25cb91df4c3d49879c649f5b033efeb05397a IOS/uclinux.c2500.bin    # uClinux for the 2500 (GPL)
+e82b0b6046a16a99f777f97de8b8ae7cb229eab5 docs/Cisco 2500 Series router Hardware Notes - Alessandro Carminati.pdf
+* IOS/README.md

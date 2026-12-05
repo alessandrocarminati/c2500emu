@@ -60,5 +60,12 @@ test: c2500emu udpswitch
 clean:
 	rm -rf $(BUILD) c2500emu udpswitch
 
-.PHONY: all test clean
+# Refuse Cisco boot ROM / IOS images in HEAD's history (see IOS/README.md)
+check-ios:
+	python3 scripts/ios-guard.py HEAD
+
+install-hooks:
+	sh scripts/install-hooks.sh
+
+.PHONY: all test clean check-ios install-hooks
 -include $(APP_OBJ:.o=.d)
