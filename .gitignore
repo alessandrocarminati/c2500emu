@@ -1,3 +1,7 @@
 *.~pas
 *.dcu
-
+IOS/*
+machine_state/*
+build/
+c2500emu
+udpswitch

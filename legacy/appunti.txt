@@ -1,0 +1,425 @@
+11.0.9
+
+Would you like to enter the initial configuration dialog [@03127C58]
+nella procedura yes_or_no->rdtty->readline->... c'è qualcosa
+brackpoint @030DC224
+
+
+
+8192K bytes of processor board System flash (Read ONLY)
+
+
+eye on 0034f4C
+main
+
+
+11.2.18
+
+Scheduler[@03167CC8]->process_execute (init_process)->[030EC570]system init->
+->*[030F7AD2]timer_init->[03166402]process_create->[03166224] process_create_common->
+->*[0316600A] process_setup_sched_info->[03154B28] mgd_timer_init_parent->
+->*[03154A2A] mgd_timer_init_common->[03154A2A]mgd_timer_init_common
+______________________
+@3rd time [03154A2A]mgd_timer_init_common 
+@4th time [03154A2A]mgd_timer_init_common 
+12.0.5
+
+00034E84+1B
+^^^
+viene inizializzata da 
+[]main->[]sched_init
+
+main starts @
+problems are whit procedure @ 031B3478
+problem is in procedure that starts @031B3272 and ends @031B345E when called from 031B420E
+
+break points list.
+031B420E
+031B3354
+|
+V
+0312B3C2>0312B08C
+031B26B4x2
+
+
+
+
+
+
+
+Ingredienti: 
+INGREDIENTI PER 4 persone 300 g di riso, 210 g di finocchietti selvatici, 1/2 litro circa di brodo vegetale,100 g di cipolla, 50 g di burro, 50 g di parmigiano reggiano grattugiato, 4 cucchiai di olio d'oliva e sale.  
+ 
+ 
+ 
+Preparazione: 
+Lavate i finocchietti e tritateli fini, scartando i gambi duri. Tritate la cipolla e fatela appassire nell'olio caldo. Unite i finocchietti, bagnateli con qualche cucchiaio di brodo e cuoceteli a fuoco basso, per circa 15 minuti. Versate il riso e fatelo rosolare a fuoco deciso. Aggiungete man mano il brodo necessario e portate a cottura. Regolate di sale, togliete il risotto dal fuoco e ag- giungete il burro e il parmigiano. 
+ 
+ 
+Tempo di cottura: 30'  
+ 
+Nazione: ITALIA Categoria: Risotti 
+Regione: LAZIO 
+
+
+
+
+implementare rol_l
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+030F7AFA
+0316600A
+03154A2A
+
+
+
+
+This is quite strange.
+I was debugging ios10.3.9 jus to locate the point in which error comes.
+There was nothing different from always, but debugging the unknown procedure 
+located @ 03066130 setting breakpoints I executed the procedure @ 03066280.
+This procedure printed its output, the strange is that this procedure does not work.
+In fact executing again the code, placing just one breakpoint just before the procedure entry
+point, that does not work.
+So I wonder haw it can one time successfully complete its execution.
+I have to repeat this experiment.
+
+here log of breakpoints used in this experiment.
+03066130
+03066170
+030661AC
+03066284
+This experiment fails, but I'm quite sure that at least one time the procedure @ 03066280
+successfully ends its execution.
+
+next step would be investigate within procedure @ 03066280 code.
+and I will.
+The procedure in question seems to be the scheduler, or at least a procedure strongly
+related with it. It contains in fact a procedure well known to be the procedure 
+resume, a procedure that performs context switching between processes.
+I will investigate on.
+After execution of resume procedure, flow control is passed to a process located @ 0302D54C.
+Examinating the code, is found a string message that let suppose this procedure could be
+the procedure that finally ends with prompt.
+@ 0302D830 there is a pea     $302D529, which address contains "\a\n\n\nPress RETURN to get started!\n\n"
+this night I will end this log with some worries.
+Can be in this program an irrational part related in some ways with debugging system?
+the last breakpoint I set was 0303ABB6
+the procedure that has problems was in fact the one that starts @ 0202ABB6, but what I missed, 
+was the fact this procedure was called many times in different parts of the code.
+Problems are when the procedure @ 0303ABB6 is called from 0302D3EA.
+The fact that a single procedure some times fails, and other does not is not uncommon.
+During the debugging of IOS in this project is happen at least one more time when 
+validateblock problem was occurred.
+from now on, I have to debug the procedure @ 0303ABB6 starting from its calling point:
+0302D3EA.
+this seems to be one of those case in which is best to produce a break  point list.
+0302D3EA
+0303AB86
+03063E82
+
+this reached procedure, just watching present in it, seems to be related with 
+(authentication, authorization, and accounting) system aka aaa.
+setting breakpoints I've discovered a bunch of initialization procedures
+0303ABAC
+0303ABAE
+
+After a long hard debugging it seems to me to have reached a procedure in which the
+problem I've looked for is.
+its address is 0320C08C. This procedure, as many others in its context should be a
+subsystem initialization procedure. This regarding just its contained strings
+seems to be related to SNMP subsystem.
+Of many procedures contained in this SNMP initialization, the one called from 0320C146
+seems to be the problem.
+@#032086EC
+@#032087AC 
+And, finally as always happened, problem seems to be within the god damned free procedure.
+located @ 0302AFE8 but when it is called from 032087AC
+
+032087AC
+0302A4D2
+
+Look what funny. Final response is that seems there is, again, a clock redzone corrupted.
+This will be my nightmare for ever.
+Problem seems to be the same old shit, I guess the allocated region is somehow smaller 
+then requested size, and therefore the redzone marked is replaced with data.
+
+Now is imperative keep eyes on the 0019D800 region, supposed to be long 8000006A bytes.
+I have to watch while the unknown procedure nearby 032087AC works on this area.
+procedure starts @032086EC.
+
+@0320DE8A, the sub_032086EC parent, 0019D800 location seems to be unused.
+the block is allocated @03203544, but very next subroutine @03203544 seems destroy 
+the chain. this routine seems to be a memcopy like routine.
+
+
+
+within memcopy there's a tricky matter about DBF instruction. I'm not sure but it seems 
+somehow won't work properly.
+Error seems to be fixed, but I'm sure that I reached this point yesterday without fix 
+any error. Error was in DBcc instruction. this instruction cycles if condition or
+counter <>$ffff. And here's my problem. I build that checking counter <>0 instead 
+counter <>$ffff.
+
+After this, execution continued, but after it stopped at an unimplemented instruction.
+anditoccr. The implementation of this instruction was quite easy, so a could finally reach 
+the prompt command line.
+
+This is the first step goal.
+Unfortunately it is not finished, there still are errors, even if not fatal on this ios 10.9.3
+in lather version those errors are fatal, and so I can not reach any prompt.
+
+
+
+
+now state on ios 10.9.3
+
+
+System Bootstrap, Version 4.14(9.1), SOFTWARE
+Copyright (c) 1986-1994 by cisco Systems
+2500 processor with 6144 Kbytes of main memory
+
+F3: 3072444+66260+202400 at 0x3000060
+
+              Restricted Rights Legend
+
+Use, duplication, or disclosure by the Government is
+subject to restrictions as set forth in subparagraph
+(c) of the Commercial Computer Software - Restricted
+Rights clause at FAR sec. 52.227-19 and subparagraph
+(c) (1) (ii) of the Rights in Technical Data and Computer
+Software clause at DFARS sec. 252.227-7013.
+
+           cisco Systems, Inc.
+           170 West Tasman Drive
+           San Jose, California 95134-1706
+
+
+
+Cisco Internetwork Operating System Software 
+IOS (tm) 3000 Software (IGS-I-L), Version 10.3(9), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-1995 by cisco Systems, Inc.
+Compiled Tue 30-Jan-96 20:37 by vatran
+Image text-base: 0x0301B110, data-base: 0x00001000
+
+cisco 2500 (68030) processor (revision C) with 6144K/2048K bytes of memory.
+Processor board serial number 01459324
+Bridging software.
+X.25 software, Version 2.0, NET2, BFE and GOSIP compliant.
+2 Ethernet/IEEE 802.3 interfaces.
+1023K bytes of non-volatile configuration memory.
+8192K bytes of processor board System flash (Read ONLY)
+
+Notice: NVRAM invalid, possibly due to write erase.
+         --- System Configuration Dialog ---
+
+
+At any point you may enter a question mark '?' for help.
+Use ctrl-c to abort configuration dialog at any prompt.
+Default settings are in square brackets '[]'.
+
+Would you like to enter the initial configuration dialog? [yes]: n
+
+
+
+Press RETURN to get started!
+
+
+
+Router>
+
+%SYS-3-CPUHOG: Task ran for 125176 msec (5301/0), Process = Init, PC = 3093F2E
+-Traceback= 3065A16 3066284 3028418 301B190 100057A 100B460
+%SYS-3-CPUHOG: Task ran for 13876 msec (0/0), Process = Check heaps, PC = 302CBA4
+-Traceback= 3065A16 3066284 3028418 301B190 100057A 100B460
+%LINEPROTO-5-UPDOWN: Line protocol on Interface Ethernet0, changed state to down
+%LINEPROTO-5-UPDOWN: Line protocol on Interface Ethernet1, changed state to down
+%LINK-3-UPDOWN: Interface Ethernet0, changed state to up
+%LINK-3-UPDOWN: Interface Ethernet1, changed state to up
+%LINK-5-CHANGED: Interface Ethernet0, changed state to administratively down
+%LINK-5-CHANGED: Interface Ethernet1, changed state to administratively down
+%SYS-5-RESTART: System restarted --
+Cisco Internetwork Operating System Software 
+IOS (tm) 3000 Software (IGS-I-L), Version 10.3(9), RELEASE SOFTWARE (fc1)
+Copyright (c) 1986-1995 by cisco Systems, Inc.
+Compiled Tue 30-Jan-96 20:37 by vatran
+Router>
+Router>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+olds
+
+0316532A
+03161508
+031507F2
+031511EC
+^^^^^^^^breakpoints
+
+
+@4dd7C there should be a rezone marker
+
+the mzone should be 4daf4 4dd80
+
+
+indagate @ 03165320 in subsys_init.
+from       0316253E something is happening
+
+
+
+
+
+
+mondaini narunoha, bp=4dad0 & mp=1d0f8
+
+
+regionlist starting.
+00034BE0
+
+
+mallocs
+03150A3A*
+03150C56
+03150824
+
+
+
+
+
+
+
+mempool_malloc  03150744 03150824 
+malloc          03150B7E 03150C56
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+exception
+back @ 03151AAA
+
+
+
+|A0=00034BE0  A4=0001D0F8 |
+|A1=00004E2C  A5=00000FA0 |
+|A2=000029A4  *A6=00000E5C |
+|A3=000029A4  *A7=00000E24 |
+--------------------------
+|D0=000007D2  D4=00000000 |
+|D1=000000C0  D5=03166294 |
+|D2=00000FA0  D6=0000000B |
+|D3=00000007  D7=00000013 |
+PC =03151AA2 prv=031507F2, 031507F0
+VBR=00005528
+Flags=cvznxmS int mask5
+
+ROM:03151AA2                 link    a6,#-4
+ROM:03151AA6                 movem.l d2-d7/a2-a5,-(sp)
+ROM:03151AAA                 move.l  nwords(a6),d3
+ROM:03151AAE                 movea.l mem(a6),a5
+
+
+
+|A0=00034BE0  A4=0001D0F8 |
+|A1=00004E2C  A5=00000FA0 |
+|A2=000029A4  A6=00000E20 |
+|A3=000029A4  A7=00000DF4 |
+--------------------------
+|D0=000007D2  D4=00000000 |
+|D1=000000C0  D5=03166294 |
+|D2=00000FA0  D6=0000000B |
+|D3=00000007  D7=00000013 |
+PC =03151AAA prv=0100906A, 01009068
+VBR=00005528
+Flags=cvznxmS int mask5
+
+
+000 | 0316B027    char          *name;	   /* name of memory pool */
+004 | 00000001    mempool_class  class;          /* mempool class */
+008 | 0001F0B8    list_header    regionlist;     /* memory regions for pool */
+00C | 0001F0B8  
+010 | 0001E040
+014 | 0001CDD0
+018 | 0001D100
+01C | 000337B4  
+020 | 00020001
+024 | 00010000
+028 | 0316B027
+02C | 0315448C  
+030 | 00004B5C
+034 | 00000000
+038 | 802D89F4    ulong	   low_water;	   /* smallest size experienced thusfar */
+03C | 002D88AE    ulong          total;          /* total amount of memory in bytes */  
+040 | 005B6740    ulong          size;           /* size of available memory, in words */
+044 | 00000000    ulong          alignment;      /* basic alignment for memory */
+048 | 000488C0    blocktype     *memhead;	   /* first block in the pool */
+04C | 00000000    boolean        corrupt;	   /* if we have detected pool corruption */
+050 | 00000000    ulong          low_threshold;  /* low memory threshold in bytes */
+054 | 00018000    ulong          fragment_threshold; /* fragment threshold in bytes */
+058 | 00008000    mempool       *alternate;      /* Alternate Pool relative */
+05C | 0001E030    free_tree     *freeroot;	   /* ptr to root of free tree */  
+
+
+
+
+
+
+
+    
+
+
+
+
+    free_tree     *last_free_pool; /* pointer to the last free list */
+    ulong          freelist_count; /* Count of free lists in use */
+    free_tree      tree_array[MAX_FREE_POOLS]; /* Free tree array */
+    mempool       *exception_pool; /* Pool used when this pool is corrupt */
+    void         (*exception_pool_init)(mempool *);
