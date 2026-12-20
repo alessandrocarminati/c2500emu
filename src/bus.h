@@ -28,9 +28,9 @@
  *                          (the NVRAM card fits at 0x020B0000)
  *   0x02100000-0x0210FFFF  Multibus I/O window: bus error, no cards
  *   0x02110000-0x0212FFFF  on-board I/O: control/status/Multibus base
- *                          registers, 8254 + TCONTROL, SCC console —
- *                          placeholder regions for now (dev/ags_stub.c);
- *                          unclaimed reads 0, writes ignored
+ *                          registers (dev/ags_sysctl.c), 8254 + TCONTROL
+ *                          (dev/timer.c), SCC console (dev/scc.c); unclaimed
+ *                          reads 0, writes ignored
  *   0x02130000-0x04FFFFFF  bus error: no flash, no separate I/O memory
  *   0x05000000-0xFFFFFFFF  empty, reads 0, writes ignored
  */

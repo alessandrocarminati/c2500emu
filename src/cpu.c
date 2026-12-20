@@ -12,7 +12,13 @@
 #include "state.h"
 #include <stdlib.h>
 
-#define CPU_TYPE M68K_CPU_TYPE_68EC030
+/* CPU type per board: the 2500 has a 68EC030 and IOS runs with
+ * its instruction cache (fetch32 below); the AGS boards are 68020 (CSC2
+ * "68020 @ 12MHz", CSC3 "@ 30 MHz") -- no cache, no MMU. The AGS cache model
+ * stays off (cacr = 0): fetch32 passes reads straight through. CSC4 is a
+ * 68EC040 (later stage): musashi M68K_CPU_TYPE_68EC040 plus a 68040 cache
+ * model and the bus-error PC fixup. */
+static unsigned int cpu_type = M68K_CPU_TYPE_68EC030;
 #define MAX_BP   64
 
 static bool     in_execute;
@@ -84,7 +90,7 @@ static void raise_bus_error(uint32_t addr, int size, bool write, bool fetch, boo
     uint32_t ppc = m68k_get_reg(NULL, M68K_REG_PPC);
     bool super = (m68k_get_reg(NULL, M68K_REG_SR) & 0x2000) != 0;
     char tmp[128];
-    uint32_t len = m68k_disassemble(tmp, ppc, CPU_TYPE);
+    uint32_t len = m68k_disassemble(tmp, ppc, cpu_type);
 
     /* 68030 special status word */
     uint32_t ssw = super ? (fetch ? 6 : 5) : (fetch ? 2 : 1);   /* FC2-0 */
@@ -278,7 +284,7 @@ void c2500_instr_hook(unsigned int pc)
     history[hist_pos++ % HISTORY] = pc;
     if (trace_fp && n_insn >= trace_start) {
         char buf[128];
-        m68k_disassemble(buf, pc, CPU_TYPE);
+        m68k_disassemble(buf, pc, cpu_type);
         fprintf(trace_fp, "%08x  %s\n", pc, buf);
     }
 }
@@ -304,8 +310,12 @@ void c2500_reset_instr(void)
 
 void cpu_init(void)
 {
+    cpu_type = machine_platform() == PLATFORM_AGS ? M68K_CPU_TYPE_68020
+                                                   : M68K_CPU_TYPE_68EC030;
+    LOGD("cpu", "CPU type %s",
+         cpu_type == M68K_CPU_TYPE_68020 ? "68020 (AGS CSC2/CSC3)" : "68EC030 (2500)");
     m68k_init();
-    m68k_set_cpu_type(CPU_TYPE);
+    m68k_set_cpu_type(cpu_type);
 }
 
 void cpu_reset(void)
@@ -497,7 +507,7 @@ bool     cpu_halted(void)       { return m68k_get_stop_state() == 1; }
 int cpu_disasm(uint32_t pc, char *buf, size_t len)
 {
     char tmp[128];
-    int size = (int)m68k_disassemble(tmp, pc, CPU_TYPE);
+    int size = (int)m68k_disassemble(tmp, pc, cpu_type);
     snprintf(buf, len, "%s", tmp);
     return size;
 }
@@ -540,7 +550,7 @@ void cpu_state(state *s)
         m68k_set_context(ctx);
         /* the context holds host pointers (cycle tables, callbacks) that are
          * only valid in the process that saved it: rebuild them */
-        m68k_set_cpu_type(CPU_TYPE);
+        m68k_set_cpu_type(cpu_type);
         m68k_set_int_ack_callback(NULL);
         m68k_set_bkpt_ack_callback(NULL);
         m68k_set_reset_instr_callback(NULL);

@@ -21,7 +21,7 @@
 #include "dev/nvram.h"
 #include "dev/sysctl.h"
 #include "dev/timer.h"
-#include "dev/ags_stub.h"
+#include "dev/ags_sysctl.h"
 #include "dev/scc.h"
 #include "host/console.h"
 #include "host/net.h"
@@ -79,11 +79,10 @@ void machine_reset_devices(void)
         hd64570_reset();
         flash_reset();
     } else {
+        ags_sysctl_reset();
         scc_reset();
         timer_reset();
     }
-    /* The remaining AGS placeholder regions are stateless; the real AGS
-     * device will add its reset here. */
     intc_reset();
     idle_reset();
 }
@@ -220,8 +219,9 @@ static int init_c2500_devices(void)
     return 0;
 }
 
-/* AGS: the on-board devices are placeholders for now; the 2500-only options
- * do not apply and are warned about and dropped. */
+/* AGS: the on-board devices are the real ones (control/status, timer, SCC
+ * console); the 2500-only options do not apply and are warned about and
+ * dropped. */
 static void init_ags_devices(void)
 {
     if (cfg.flash_path || cfg.save_flash)
@@ -237,20 +237,23 @@ static void init_ags_devices(void)
         LOGW("machine", "--nvram ignored: the AGS NVRAM is a Multibus card, "
              "not the 2500 EEPROM");
     cfg.nvram_path = NULL;
-    if (cfg.confreg >= 0)
-        LOGW("machine", "--confreg ignored: the AGS configuration register comes "
-             "from the status register");
     if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1])
         LOGW("machine", "--eth/--serial ignored: the AGS ports are Multibus cards");
 
+    ags_sysctl_init(cfg.confreg);
+    if (cfg.confreg >= 0)
+        LOGI("machine", "configuration register 0x%04x (status register, inverted "
+             "on read)", cfg.confreg);
+    else
+        LOGI("machine", "no --confreg: confreg 0xffff (bootfile 0xf: no autoboot, "
+             "straight to the monitor prompt)");
     bus_add_io(ags_ctl_region());
     bus_add_io(ags_status_region());
     timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
     bus_add_io(ags_timer_region());
     scc_init();
     bus_add_io(scc_region());
-    LOGI("machine", "AGS platform: SCC console + timer; control/status are "
-         "placeholders");
+    LOGI("machine", "AGS platform: control/status registers, 8254 timer, SCC console");
 }
 
 int machine_init(const machine_config *c)

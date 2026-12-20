@@ -28,7 +28,8 @@
 
 #define M68K_EMULATE_TRACE          M68K_OPT_ON
 
-/* The 2500 has a 68EC030: no PMMU. */
+/* No PMMU on either board (2500: 68EC030, AGS: 68020); the CPU type itself is
+ * selected per platform in cpu.c. */
 #define M68K_EMULATE_PMMU           M68K_OPT_OFF
 
 int  c2500_int_ack(int level);

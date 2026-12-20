@@ -22,6 +22,7 @@
 #include "dev/sysctl.h"
 #include "dev/timer.h"
 #include "dev/scc.h"
+#include "dev/ags_sysctl.h"
 #include "machine.h"
 #include "host/console.h"
 
@@ -327,8 +328,10 @@ static void cmd_info(void)
     idle_info(stdout);
     timer_info(stdout);
     duart_info(stdout);
-    if (machine_platform() == PLATFORM_AGS)
+    if (machine_platform() == PLATFORM_AGS) {
         scc_info(stdout);
+        ags_sysctl_info(stdout);
+    }
     flash_info(stdout);
     lance_info(stdout);
     printf("cycles %llu (%.3f s emulated), instructions %llu, bus errors %llu\n",

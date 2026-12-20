@@ -84,6 +84,20 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+    # --confreg reaches the ROM through the inverted status register:
+    # confreg 0x2100 (diag=0) makes init run the full memory test, which the
+    # default confreg 0xffff skips
+    out=$($EMU --platform ags -q -r "$AGS_ROM" --confreg 0x2100 --max-cycles 50000000 \
+        --until "Setting memory to all ones" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "PASS ags-confreg"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-confreg (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
 fi
 
 # monitor: breakpoint, watchpoint and snapshot round trip
