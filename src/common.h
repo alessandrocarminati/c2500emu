@@ -9,6 +9,9 @@
 #define KB(x) ((uint32_t)(x) << 10)
 #define MB(x) ((uint32_t)(x) << 20)
 
+/* Emulated machine, selected with --platform. */
+enum emu_platform { PLATFORM_C2500 = 0, PLATFORM_AGS };
+
 static inline uint16_t be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 static inline uint32_t be32(const uint8_t *p)
 {

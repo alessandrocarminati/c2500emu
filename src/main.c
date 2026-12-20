@@ -1,4 +1,4 @@
-/* c2500emu: Cisco 2500 series router emulator, command-line front end. */
+/* c2500emu: Cisco router emulator (2500 and AGS/CSC), command-line front end. */
 #include <getopt.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -17,6 +17,11 @@ static void usage(FILE *fp)
 {
     fputs(
 "usage: c2500emu --rom FILE [options]\n"
+"\n"
+"Platform:\n"
+"      --platform NAME     emulated machine: c2500 (default) or ags (Cisco\n"
+"                          AGS/CSC: Multibus layout, SCC console). AGS hardware\n"
+"                          is partial: unimplemented devices are placeholders\n"
 "\n"
 "Images:\n"
 "  -r, --rom FILE          boot ROM image (required)\n"
@@ -138,8 +143,10 @@ int main(int argc, char **argv)
            OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
-           OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE };
+           OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
+           OPT_PLATFORM };
     static const struct option opts[] = {
+        { "platform",      required_argument, 0, OPT_PLATFORM },
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
         { "flash",         required_argument, 0, 'f' },
@@ -183,6 +190,7 @@ int main(int argc, char **argv)
         { 0, 0, 0, 0 }
     };
     machine_config cfg = {
+        .platform = PLATFORM_C2500,
         .rom_scrambled = -1,
         .ram_mb = 8,
         .flash_mb = 0,                 /* auto: 8, or 16 if the image needs it */
@@ -201,6 +209,16 @@ int main(int argc, char **argv)
 
     while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:dvqh", opts, NULL)) != -1) {
         switch (c) {
+        case OPT_PLATFORM:
+            if (!strcmp(optarg, "c2500"))
+                cfg.platform = PLATFORM_C2500;
+            else if (!strcmp(optarg, "ags"))
+                cfg.platform = PLATFORM_AGS;
+            else {
+                fprintf(stderr, "--platform: c2500 or ags\n");
+                return 1;
+            }
+            break;
         case 'r': cfg.rom_path = optarg; break;
         case 'f': cfg.flash_path = optarg; break;
         case 'n': cfg.nvram_path = optarg; break;

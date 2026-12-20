@@ -7,6 +7,7 @@
 #define CPU_HZ 20000000u   /* 68EC030 at 20 MHz */
 
 typedef struct machine_config {
+    enum emu_platform platform;  /* --platform: c2500 (default) or ags */
     const char *rom_path;
     const char *flash_path;      /* IOS image (flash contents), optional */
     const char *nvram_path;      /* optional */

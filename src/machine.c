@@ -1,4 +1,5 @@
-/* Cisco 2500 board wiring and main loop. */
+/* Cisco 2500 board wiring and main loop; the AGS variant shares the CPU/bus
+ * plumbing and substitutes its own device set (see init_ags_devices). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include "dev/nvram.h"
 #include "dev/sysctl.h"
 #include "dev/timer.h"
+#include "dev/ags_stub.h"
 #include "host/console.h"
 #include "host/net.h"
 #include "cpu/musashi/m68k.h"
@@ -65,13 +67,17 @@ static void pace(void)
 
 void machine_reset_devices(void)
 {
-    sysctl_reset();
-    cookie_reset();
-    timer_reset();
-    duart_reset();
-    lance_reset();
-    hd64570_reset();
-    flash_reset();
+    if (cfg.platform == PLATFORM_C2500) {
+        sysctl_reset();
+        cookie_reset();
+        timer_reset();
+        duart_reset();
+        lance_reset();
+        hd64570_reset();
+        flash_reset();
+    }
+    /* The AGS placeholder regions are stateless; the real AGS devices
+     * will add their resets here. */
     intc_reset();
     idle_reset();
 }
@@ -87,27 +93,10 @@ void machine_reset(void)
     m68k_set_reg(M68K_REG_SR, 0x2700);
 }
 
-int machine_init(const machine_config *c)
+/* 2500-only devices: flash, NVRAM EEPROM, cookie, sysctl, timer, DUART,
+ * LANCE, HD64570. Returns 0 on success, -1 on error. */
+static int init_c2500_devices(void)
 {
-    cfg = *c;
-    if (cfg.ram_mb != 4 && cfg.ram_mb != 8 && cfg.ram_mb != 16) {
-        LOGE("machine", "RAM size must be 4, 8 or 16 MB");
-        return -1;
-    }
-    /* With a full 16 MB the ROM looks for separate 2 MB I/O memory at
-     * 0x04000000 (the 2500's 18 MB maximum); smaller sizes carve I/O memory
-     * out of main memory, and the ROM expects a bus error there. */
-    bus_init(MB(cfg.ram_mb), cfg.ram_mb == 16 ? MB(2) : 0);
-
-    rom = load_file(cfg.rom_path, &rom_size, MB(16));
-    if (!rom) {
-        LOGE("machine", "cannot load boot ROM %s", cfg.rom_path);
-        return -1;
-    }
-    if (rom_prepare(rom, rom_size, cfg.rom_scrambled, cfg.rom_path) != 0)
-        return -1;
-    bus_set_rom(rom, rom_size);
-
     if (!cfg.flash_mb) {
         long need = cfg.flash_path ? flash_image_need(cfg.flash_path) : 0;
         cfg.flash_mb = need > (long)MB(8) ? 16 : 8;
@@ -123,7 +112,6 @@ int machine_init(const machine_config *c)
     }
 
     nvram_init(machine_cycles, CPU_HZ);
-    idle_init(cfg.idle > 0 || (cfg.idle < 0 && cfg.realtime), cfg.idle_pc, machine_cycles, CPU_HZ);
     if (!cfg.nvram_path)
         LOGI("machine", "no --nvram: the configuration EEPROM is not backed by a file, "
              "changes are lost on exit");
@@ -223,6 +211,76 @@ int machine_init(const machine_config *c)
     if (cfg.eth[1] && cookie_board_type() != 0x14)
         LOGW("machine", "--eth1 with a single-Ethernet cookie (type %02x, dual is 14): "
              "the boot ROM and IOS will not service its interrupts", cookie_board_type());
+    return 0;
+}
+
+/* AGS: the on-board devices are placeholders for now; the 2500-only options
+ * do not apply and are warned about and dropped. */
+static void init_ags_devices(void)
+{
+    if (cfg.flash_path || cfg.save_flash)
+        LOGW("machine", "--flash/--save-flash ignored: the AGS has no flash "
+             "(the system image comes from PROM1 or TFTP)");
+    cfg.flash_path = NULL;
+    if (cfg.cookie_path || cfg.board || cfg.has_mac || cfg.has_serial_number ||
+        cfg.save_cookie)
+        LOGW("machine", "cookie options ignored: the AGS has no configuration cookie");
+    cfg.cookie_path = NULL;
+    cfg.save_cookie = NULL;
+    if (cfg.nvram_path || cfg.nvram_readonly)
+        LOGW("machine", "--nvram ignored: the AGS NVRAM is a Multibus card, "
+             "not the 2500 EEPROM");
+    cfg.nvram_path = NULL;
+    if (cfg.confreg >= 0)
+        LOGW("machine", "--confreg ignored: the AGS configuration register comes "
+             "from the status register");
+    if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1])
+        LOGW("machine", "--eth/--serial ignored: the AGS ports are Multibus cards");
+
+    bus_add_io(ags_ctl_region());
+    bus_add_io(ags_status_region());
+    bus_add_io(ags_8254_region());
+    bus_add_io(ags_tcontrol_region());
+    bus_add_io(ags_scc_region());
+    LOGI("machine", "AGS platform: on-board devices are placeholders");
+}
+
+int machine_init(const machine_config *c)
+{
+    cfg = *c;
+    if (cfg.ram_mb != 4 && cfg.ram_mb != 8 && cfg.ram_mb != 16) {
+        LOGE("machine", "RAM size must be 4, 8 or 16 MB");
+        return -1;
+    }
+    bus_set_platform(cfg.platform);
+    /* With a full 16 MB the 2500 ROM looks for separate 2 MB I/O memory at
+     * 0x04000000 (the 2500's 18 MB maximum); smaller sizes carve I/O memory
+     * out of main memory, and the ROM expects a bus error there. The AGS has
+     * no separate I/O memory, and its RAM does not alias: everything at or
+     * above the installed size bus-errors, which is how the ROM sizes it. */
+    bus_init(MB(cfg.ram_mb),
+             cfg.platform == PLATFORM_C2500 && cfg.ram_mb == 16 ? MB(2) : 0);
+    if (cfg.platform == PLATFORM_AGS)
+        bus_set_ram_limit(MB(cfg.ram_mb));
+
+    rom = load_file(cfg.rom_path, &rom_size, MB(16));
+    if (!rom) {
+        LOGE("machine", "cannot load boot ROM %s", cfg.rom_path);
+        return -1;
+    }
+    if (rom_prepare(rom, rom_size, cfg.rom_scrambled, cfg.rom_path) != 0)
+        return -1;
+    bus_set_rom(rom, rom_size);
+
+    idle_init(cfg.idle > 0 || (cfg.idle < 0 && cfg.realtime), cfg.idle_pc,
+              machine_cycles, CPU_HZ);
+
+    if (cfg.platform == PLATFORM_C2500) {
+        if (init_c2500_devices() != 0)
+            return -1;
+    } else {
+        init_ags_devices();
+    }
 
     cpu_init();
     if (cfg.trace_path) {
@@ -266,6 +324,10 @@ static int parse_port(const char *p, char *kind)
 
 int machine_set_link(const char *port, const char *spec)
 {
+    if (cfg.platform == PLATFORM_AGS) {
+        LOGE("machine", "the AGS has no ports yet (Multibus cards)");
+        return -1;
+    }
     char kind;
     int u = parse_port(port, &kind);
     if (u < 0) {
@@ -317,7 +379,11 @@ uint64_t machine_cycles(void)
  * something must happen before it. Returns the cycles skipped. */
 static uint64_t idle_skip(void)
 {
-    if (intc_level() != 0 || nvram_busy() || duart_timed_event())
+    if (intc_level() != 0)
+        return 0;
+    if (cfg.platform == PLATFORM_AGS)
+        return 0;   /* no timer device yet: no next event to skip to */
+    if (nvram_busy() || duart_timed_event())
         return 0;
     uint64_t n = timer_cycles_to_event();
     if (n == UINT64_MAX || n == 0)
@@ -354,12 +420,14 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         return STOP_BREAKPOINT;
     }
 
-    if (timer_advance())
-        machine_reset();
-    duart_advance(advanced);
-    lance_step();
-    hd64570_step();
-    nvram_step();
+    if (cfg.platform == PLATFORM_C2500) {
+        if (timer_advance())
+            machine_reset();
+        duart_advance(advanced);
+        lance_step();
+        hd64570_step();
+        nvram_step();
+    }
 
     if (cpu_watch_hit(stop_detail, sizeof stop_detail))
         return STOP_WATCHPOINT;

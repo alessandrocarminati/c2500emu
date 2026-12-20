@@ -1,4 +1,5 @@
-/* Cisco 2500 address decoder. Layout documented in bus.h. */
+/* Address decoder: the 2500 map (default) or the AGS map (--platform ags).
+ * Layouts documented in bus.h. */
 #include <stdlib.h>
 #include <string.h>
 #include "bus.h"
@@ -7,6 +8,7 @@
 
 #define MAX_IO 16
 
+static enum emu_platform platform = PLATFORM_C2500;
 static uint8_t  *ram;
 static uint32_t  ram_size, ram_mask, ram_limit;
 static uint8_t  *iomem;
@@ -15,6 +17,8 @@ static uint8_t  *rom;
 static uint32_t  rom_size;
 static io_region io[MAX_IO];
 static int       n_io;
+
+void bus_set_platform(enum emu_platform p) { platform = p; }
 
 void bus_init(uint32_t size, uint32_t iomem_size)
 {
@@ -112,8 +116,25 @@ static void io_write16(io_region *r, uint32_t off, uint16_t v)
 
 enum region_kind { R_RAM, R_ROM, R_FLASH, R_IO, R_IOMEM, R_EMPTY_RO, R_FAULT };
 
+/* AGS / CSC map: EPROM space at 0x01000000 (ROM0 + PROM1 banks), Multibus
+ * memory and I/O windows (bus error until cards are fitted), on-board
+ * registers at 0x02110000-0x0212FFFF. No flash, no separate I/O memory.
+ * RAM does not alias: everything at or above the installed size bus-errors,
+ * which is how the ROM sizes memory. */
+static enum region_kind ags_classify(uint32_t a)
+{
+    if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
+    if (a < 0x02000000u) return R_ROM;
+    if (a < 0x02110000u) return R_FAULT;
+    if (a < 0x02130000u) return R_IO;
+    if (a < 0x05000000u) return R_FAULT;
+    return R_EMPTY_RO;
+}
+
 static enum region_kind classify(uint32_t a)
 {
+    if (platform == PLATFORM_AGS)
+        return ags_classify(a);
     if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
     if (a < 0x02000000u) return R_ROM;
     if (a < 0x02008000u) return R_IO;           /* NVRAM */

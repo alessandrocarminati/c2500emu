@@ -13,6 +13,26 @@
  *   0x04000000-0x04FFFFFF  2 MB on-board I/O memory (aliased) when 16 MB of
  *                          DRAM is installed, otherwise bus error
  *   0x05000000-0xFFFFFFFF  empty, reads 0, writes ignored
+ *
+ * Cisco AGS / CSC physical address space (--platform ags):
+ *
+ *   0x00000000-…           DRAM, up to the installed size; bus error above
+ *                          it (the ROM sizes memory; no aliasing, no window
+ *                          switch register)
+ *   0x01000000-0x01FFFFFF  EPROM space: ROM0 monitor at 0x01000000 (size code
+ *                          byte at 0x0100000f), PROM1 system-image banks at
+ *                          0x01080000/0x01100000/0x01200000/0x01400000 by
+ *                          EPROM size (reads 0 when no image is fitted);
+ *                          writes bus-error
+ *   0x02000000-0x020FFFFF  Multibus memory window: bus error, no cards fitted
+ *                          (the NVRAM card fits at 0x020B0000)
+ *   0x02100000-0x0210FFFF  Multibus I/O window: bus error, no cards
+ *   0x02110000-0x0212FFFF  on-board I/O: control/status/Multibus base
+ *                          registers, 8254 + TCONTROL, SCC console —
+ *                          placeholder regions for now (dev/ags_stub.c);
+ *                          unclaimed reads 0, writes ignored
+ *   0x02130000-0x04FFFFFF  bus error: no flash, no separate I/O memory
+ *   0x05000000-0xFFFFFFFF  empty, reads 0, writes ignored
  */
 #ifndef C2500_BUS_H
 #define C2500_BUS_H
@@ -47,6 +67,7 @@ typedef struct bus_fault {
     uint32_t addr;
 } bus_fault;
 
+void bus_set_platform(enum emu_platform p);   /* default c2500; call before bus_init */
 void bus_init(uint32_t ram_size, uint32_t iomem_size);   /* iomem_size 0 = none */
 void bus_free(void);
 
