@@ -63,6 +63,9 @@ void machine_report(enum stop_reason why);
 /* Ask the main loop to stop (async-signal-safe). */
 void machine_request_quit(void);
 
+/* The emulated machine selected with --platform. */
+enum emu_platform machine_platform(void);
+
 /* Exact emulated time in CPU cycles, valid inside device handlers too. */
 uint64_t machine_cycles(void);
 /* Replace the backend of a port at run time ("cable swap").

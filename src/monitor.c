@@ -21,6 +21,8 @@
 #include "dev/lance.h"
 #include "dev/sysctl.h"
 #include "dev/timer.h"
+#include "dev/scc.h"
+#include "machine.h"
 #include "host/console.h"
 
 #define RUNNING ((enum stop_reason)-1)
@@ -325,6 +327,8 @@ static void cmd_info(void)
     idle_info(stdout);
     timer_info(stdout);
     duart_info(stdout);
+    if (machine_platform() == PLATFORM_AGS)
+        scc_info(stdout);
     flash_info(stdout);
     lance_info(stdout);
     printf("cycles %llu (%.3f s emulated), instructions %llu, bus errors %llu\n",

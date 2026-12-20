@@ -1,4 +1,5 @@
-/* System timer / watchdog at 0x02120040. */
+/* System timer / watchdog at 0x02120040 (2500 word registers) or the AGS
+ * 8254 at 0x02120000 + TCONTROL at 0x02120040 (ags_timer_region). */
 #ifndef C2500_TIMER_H
 #define C2500_TIMER_H
 
@@ -15,6 +16,7 @@ bool timer_advance(void);
  * none is due (idle skipping). */
 uint64_t timer_cycles_to_event(void);
 const io_region *timer_region(void);
+const io_region *ags_timer_region(void);
 void timer_info(FILE *fp);
 
 #endif

@@ -28,6 +28,7 @@ void nvram_state(state *s);
 void cookie_state(state *s);
 void timer_state(state *s);
 void duart_state(state *s);
+void scc_state(state *s);
 void lance_state(state *s);
 void flash_state(state *s);
 void hd64570_state(state *s);

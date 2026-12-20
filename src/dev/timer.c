@@ -34,6 +34,8 @@ static struct {
     uint16_t count[3];
     uint32_t reload2;          /* counter 2 period, 0 = not started */
     bool     wd_armed;
+    uint8_t  ctl8254;          /* AGS: 8254 control word */
+    uint8_t  seq;              /* AGS: LSB/MSB transfer sequence */
     uint32_t cycles_per_tick;
     uint64_t last;             /* cycle stamp of the last update */
     uint64_t (*now)(void);
@@ -137,6 +139,130 @@ static void timer_write16(void *o, uint32_t off, uint16_t v)
     }
 }
 
+/* ---- AGS view: 8254 at 0x02120000 + TCONTROL at 0x02120040 ----------------
+ *
+ * The AGS drives a byte-register Intel 8254: counters 0/1/2
+ * at +0/+1/+2, control word at +3 (SEL_COUNTERn bits 7-6, RW bits 5-4, mode
+ * bits 3-1, BCD bit 0). The ROM programs counter 2 in mode 2 (reload 4000:
+ * the 4 ms rate generator whose wrap pulses the level 7 timer interrupt) and
+ * counter 0 in mode 0 (reload 16000: the watchdog refresh() re-arms every
+ * tick); TCONTROL's WE bit (0x40) enables the watchdog -- the same bit as
+ * the 2500 control register above, so the state is shared. A read of
+ * TCONTROL acknowledges the interrupt on the real chip; here the ack is
+ * absorbed by the intc pulse model.
+ *
+ * The 4 ms tick reaches the CPU even while the SR masks level 7: musashi
+ * treats a 0->7 IPL transition as an unmaskable exception, which is how the
+ * AGS ROM's delay() works during early init (its refresh handler sits in the
+ * level 7 autovector slot and reads TCONTROL to ack).
+ *
+ * Not modelled: BCD counting, the latch/read-back commands (reads return the
+ * live count), the TCONTROL clock-source selects S1/S0 and G2 (counters run
+ * at cycles_per_tick).
+ */
+static uint8_t count_byte_read(int c)
+{
+    uint8_t rw = (t.ctl8254 >> 4) & 3;
+    uint8_t v;
+
+    switch (rw) {
+    case 1:  v = (uint8_t)t.count[c]; break;               /* LSB only */
+    case 2:  v = (uint8_t)(t.count[c] >> 8); break;        /* MSB only */
+    default: v = (uint8_t)((t.seq & 1) ? t.count[c] >> 8 : t.count[c]);
+             break;                                        /* LSB then MSB */
+    }
+    t.seq++;
+    return v;
+}
+
+/* A completed 16-bit load: counter 0 arms the watchdog (mode 0 one-shot),
+ * counter 2 in mode 2 becomes the rate generator that pulses the timer
+ * interrupt; other counters just count down. */
+static void counter_load(int c)
+{
+    sync();
+    if (c == 0) {
+        t.wd_armed = true;
+    } else if (c == 2) {
+        if (((t.ctl8254 >> 1) & 7) == 2)
+            t.reload2 = t.count[2] ? t.count[2] : 0x10000u;
+        else
+            t.reload2 = 0;
+        LOGD("timer", "AGS counter 2 <- %u (reload2 %u)", t.count[2], t.reload2);
+    }
+}
+
+static void count_byte_write(int c, uint8_t v)
+{
+    uint8_t rw = (t.ctl8254 >> 4) & 3;
+    bool complete;
+
+    switch (rw) {
+    case 1:  /* LSB only */
+        t.count[c] = (uint16_t)((t.count[c] & 0xff00u) | v);
+        complete = true;
+        break;
+    case 2:  /* MSB only */
+        t.count[c] = (uint16_t)((t.count[c] & 0x00ffu) | (uint16_t)v << 8);
+        complete = true;
+        break;
+    default: /* LSB then MSB */
+        complete = (t.seq & 1) != 0;
+        if (complete)
+            t.count[c] = (uint16_t)((t.count[c] & 0x00ffu) | (uint16_t)v << 8);
+        else
+            t.count[c] = (uint16_t)((t.count[c] & 0xff00u) | v);
+        t.seq++;
+        break;
+    }
+    if (complete)
+        counter_load(c);
+}
+
+static uint8_t ags_timer_read8(void *o, uint32_t off)
+{
+    (void)o;
+    sync();
+    switch (off) {
+    case 0x00: case 0x01: case 0x02:
+        return count_byte_read((int)off);
+    case 0x03:
+        return t.ctl8254;
+    case 0x40:
+        return t.control;       /* TCONTROL */
+    default:
+        return 0;
+    }
+}
+
+static void ags_timer_write8(void *o, uint32_t off, uint8_t v)
+{
+    (void)o;
+    switch (off) {
+    case 0x00: case 0x01: case 0x02:
+        count_byte_write((int)off, v);
+        break;
+    case 0x03:
+        sync();
+        t.ctl8254 = v;
+        t.seq = 0;              /* a new control word restarts the sequence */
+        LOGD("timer", "AGS 8254 control <- %02x", v);
+        break;
+    case 0x40:
+        sync();
+        t.control = v;
+        LOGD("timer", "AGS TCONTROL <- %02x", v);
+        break;
+    default:
+        break;
+    }
+}
+
+static const io_region ags_region = {
+    .name = "ags-timer", .base = 0x02120000, .size = 0x80,
+    .read8 = ags_timer_read8, .write8 = ags_timer_write8,
+};
+
 uint64_t timer_cycles_to_event(void)
 {
     sync();
@@ -169,6 +295,8 @@ void timer_reset(void)
     t.reload2 = 0;
     t.wd_armed = false;
     t.reset_request = false;
+    t.ctl8254 = 0;
+    t.seq = 0;
     if (t.now)
         t.last = t.now();
 }
@@ -189,6 +317,7 @@ void timer_init(uint32_t cycles_per_tick, bool watchdog_reset, uint64_t (*now)(v
 }
 
 const io_region *timer_region(void) { return &region; }
+const io_region *ags_timer_region(void) { return &ags_region; }
 
 void timer_state(state *s)
 {
@@ -196,6 +325,8 @@ void timer_state(state *s)
     state_field(s, "timer_count", t.count, sizeof t.count);
     state_field(s, "timer_reload2", &t.reload2, sizeof t.reload2);
     state_field(s, "timer_wd_armed", &t.wd_armed, sizeof t.wd_armed);
+    state_field(s, "timer_8254ctl", &t.ctl8254, sizeof t.ctl8254);
+    state_field(s, "timer_8254seq", &t.seq, sizeof t.seq);
     state_field(s, "timer_last", &t.last, sizeof t.last);
 }
 
@@ -205,4 +336,6 @@ void timer_info(FILE *fp)
     fprintf(fp, "timer: control=%02x  c0 (watchdog)=%u%s  c1=%u  c2=%u/%u%s\n", t.control,
             t.count[0], t.wd_armed ? " armed" : "", t.count[1], t.count[2], t.reload2,
             t.reload2 == 1 ? " (NMI off)" : "");
+    if (t.ctl8254)
+        fprintf(fp, "  8254 (AGS view): control=%02x seq=%u\n", t.ctl8254, t.seq);
 }

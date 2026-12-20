@@ -10,7 +10,7 @@ MUSASHI := src/cpu/musashi
 
 APP_SRC := src/main.c src/machine.c src/bus.c src/cpu.c src/intc.c src/loader.c src/log.c src/state.c src/monitor.c src/idle.c \
            src/dev/sysctl.c src/dev/nvram.c src/dev/cookie.c src/dev/timer.c \
-           src/dev/duart.c src/dev/flash.c src/dev/lance.c src/dev/hd64570.c src/dev/ags_stub.c src/host/console.c src/host/net.c
+           src/dev/duart.c src/dev/flash.c src/dev/lance.c src/dev/hd64570.c src/dev/ags_stub.c src/dev/scc.c src/host/console.c src/host/net.c
 APP_OBJ := $(APP_SRC:src/%.c=$(BUILD)/%.o)
 
 # Musashi is third-party code: build it without our warning set.

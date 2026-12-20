@@ -22,6 +22,7 @@
 #include "dev/sysctl.h"
 #include "dev/timer.h"
 #include "dev/ags_stub.h"
+#include "dev/scc.h"
 #include "host/console.h"
 #include "host/net.h"
 #include "cpu/musashi/m68k.h"
@@ -40,6 +41,8 @@ static struct timespec t_start;
 static volatile sig_atomic_t quit_requested;
 
 void machine_request_quit(void) { quit_requested = 1; }
+
+enum emu_platform machine_platform(void) { return cfg.platform; }
 
 static double elapsed_host(void)
 {
@@ -75,9 +78,12 @@ void machine_reset_devices(void)
         lance_reset();
         hd64570_reset();
         flash_reset();
+    } else {
+        scc_reset();
+        timer_reset();
     }
-    /* The AGS placeholder regions are stateless; the real AGS devices
-     * will add their resets here. */
+    /* The remaining AGS placeholder regions are stateless; the real AGS
+     * device will add its reset here. */
     intc_reset();
     idle_reset();
 }
@@ -239,10 +245,12 @@ static void init_ags_devices(void)
 
     bus_add_io(ags_ctl_region());
     bus_add_io(ags_status_region());
-    bus_add_io(ags_8254_region());
-    bus_add_io(ags_tcontrol_region());
-    bus_add_io(ags_scc_region());
-    LOGI("machine", "AGS platform: on-board devices are placeholders");
+    timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
+    bus_add_io(ags_timer_region());
+    scc_init();
+    bus_add_io(scc_region());
+    LOGI("machine", "AGS platform: SCC console + timer; control/status are "
+         "placeholders");
 }
 
 int machine_init(const machine_config *c)
@@ -381,9 +389,7 @@ static uint64_t idle_skip(void)
 {
     if (intc_level() != 0)
         return 0;
-    if (cfg.platform == PLATFORM_AGS)
-        return 0;   /* no timer device yet: no next event to skip to */
-    if (nvram_busy() || duart_timed_event())
+    if (cfg.platform == PLATFORM_C2500 && (nvram_busy() || duart_timed_event()))
         return 0;
     uint64_t n = timer_cycles_to_event();
     if (n == UINT64_MAX || n == 0)
@@ -420,13 +426,15 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         return STOP_BREAKPOINT;
     }
 
+    if (timer_advance())
+        machine_reset();
     if (cfg.platform == PLATFORM_C2500) {
-        if (timer_advance())
-            machine_reset();
         duart_advance(advanced);
         lance_step();
         hd64570_step();
         nvram_step();
+    } else {
+        scc_advance(advanced);
     }
 
     if (cpu_watch_hit(stop_detail, sizeof stop_detail))
@@ -450,7 +458,10 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
             snprintf(stop_detail, sizeof stop_detail, "interrupted by user");
             return STOP_MONITOR;
         case CONS_BREAK:
-            duart_send_break();
+            if (cfg.platform == PLATFORM_C2500)
+                duart_send_break();
+            else
+                scc_send_break();
             break;
         case CONS_REGS:
             console_flush();
