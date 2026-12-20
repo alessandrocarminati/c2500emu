@@ -32,6 +32,7 @@
 
 static machine_config cfg;
 static uint8_t  *rom;
+static uint8_t  *ags_img;       /* PROM1 system image (--ags-image) */
 static netdev   *nets[2];
 static netdev   *serials[2];
 static uint32_t  rom_size;
@@ -43,6 +44,15 @@ static volatile sig_atomic_t quit_requested;
 void machine_request_quit(void) { quit_requested = 1; }
 
 enum emu_platform machine_platform(void) { return cfg.platform; }
+
+enum emu_ags machine_ags_variant(void) { return cfg.ags; }
+
+/* The PROM1 system-image bank for the variant: CSC3/CSC4 use the 8 MB bank
+ * (0x01400000); CSC1/CSC2 the ROMSIZE-derived one. */
+static uint32_t ags_prom1_base(void)
+{
+    return (cfg.ags == AGS_CSC3 || cfg.ags == AGS_CSC4) ? PROM1_8MB : PROM1_BASE;
+}
 
 static double elapsed_host(void)
 {
@@ -102,6 +112,8 @@ void machine_reset(void)
  * LANCE, HD64570. Returns 0 on success, -1 on error. */
 static int init_c2500_devices(void)
 {
+    if (cfg.ags_image)
+        LOGW("machine", "--ags-image ignored: the 2500 boots from flash, not PROM1");
     if (!cfg.flash_mb) {
         long need = cfg.flash_path ? flash_image_need(cfg.flash_path) : 0;
         cfg.flash_mb = need > (long)MB(8) ? 16 : 8;
@@ -240,7 +252,8 @@ static void init_ags_devices(void)
     if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1])
         LOGW("machine", "--eth/--serial ignored: the AGS ports are Multibus cards");
 
-    ags_sysctl_init(cfg.confreg);
+    ags_sysctl_init(cfg.confreg,
+                    cfg.ags == AGS_CSC3 ? 1 : cfg.ags == AGS_CSC4 ? 2 : 0);
     if (cfg.confreg >= 0)
         LOGI("machine", "configuration register 0x%04x (status register, inverted "
              "on read)", cfg.confreg);
@@ -253,7 +266,9 @@ static void init_ags_devices(void)
     bus_add_io(ags_timer_region());
     scc_init();
     bus_add_io(scc_region());
-    LOGI("machine", "AGS platform: control/status registers, 8254 timer, SCC console");
+    static const char *const names[] = { "csc1", "csc2", "csc3", "csc4" };
+    LOGI("machine", "AGS platform (%s): control/status registers, 8254 timer, "
+         "SCC console", names[cfg.ags]);
 }
 
 int machine_init(const machine_config *c)
@@ -282,6 +297,18 @@ int machine_init(const machine_config *c)
     if (rom_prepare(rom, rom_size, cfg.rom_scrambled, cfg.rom_path) != 0)
         return -1;
     bus_set_rom(rom, rom_size);
+    if (cfg.platform == PLATFORM_AGS && cfg.ags_image) {
+        uint32_t img_size;
+        uint32_t base = ags_prom1_base();
+        ags_img = load_file(cfg.ags_image, &img_size, MB(4));
+        if (!ags_img) {
+            LOGE("machine", "cannot load AGS system image %s", cfg.ags_image);
+            return -1;
+        }
+        bus_set_ags_image(ags_img, img_size, base);
+        LOGI("machine", "AGS system image %s (%u KB) at %08x", cfg.ags_image,
+             img_size >> 10, base);
+    }
 
     idle_init(cfg.idle > 0 || (cfg.idle < 0 && cfg.realtime), cfg.idle_pc,
               machine_cycles, CPU_HZ);
@@ -546,6 +573,7 @@ void machine_shutdown(void)
     if (trace_fp)
         fclose(trace_fp);
     free(rom);
+    free(ags_img);
     flash_free();
     for (int i = 0; i < 2; i++) {
         net_close(nets[i]);

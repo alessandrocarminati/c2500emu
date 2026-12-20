@@ -22,7 +22,9 @@
  *   0x01000000-0x01FFFFFF  EPROM space: ROM0 monitor at 0x01000000 (size code
  *                          byte at 0x0100000f), PROM1 system-image banks at
  *                          0x01080000/0x01100000/0x01200000/0x01400000 by
- *                          EPROM size (reads 0 when no image is fitted);
+ *                          EPROM size; --ags-image maps an image at the
+ *                          variant's bank (0x01080000 CSC1/CSC2, 0x01400000
+ *                          CSC3/CSC4), reads 0 when no image is fitted;
  *                          writes bus-error
  *   0x02000000-0x020FFFFF  Multibus memory window: bus error, no cards fitted
  *                          (the NVRAM card fits at 0x020B0000)
@@ -43,6 +45,8 @@
 #define NVRAM_BASE   0x02000000u
 #define FLASH_BASE   0x03000000u
 #define FLASH_WINDOW MB(16)
+#define PROM1_BASE   0x01080000u   /* AGS PROM1 bank, CSC1/CSC2 */
+#define PROM1_8MB    0x01400000u   /* AGS PROM1 bank, CSC3/CSC4 */
 
 /* I/O handlers. Offsets are relative to the region base. A region may leave
  * the 8- or 16-bit handlers NULL; the bus then composes the access from the
@@ -75,6 +79,7 @@ uint8_t *bus_ram(void);
 uint32_t bus_ram_size(void);
 void     bus_set_ram_limit(uint32_t limit);   /* from system control reg 1 */
 void     bus_set_rom(uint8_t *data, uint32_t size);
+void     bus_set_ags_image(uint8_t *data, uint32_t size, uint32_t base);   /* PROM1 */
 
 void bus_add_io(const io_region *r);
 

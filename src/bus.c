@@ -15,6 +15,9 @@ static uint8_t  *iomem;
 static uint32_t  iomem_mask;
 static uint8_t  *rom;
 static uint32_t  rom_size;
+static uint8_t  *ags_image;       /* PROM1 system image (--ags-image) */
+static uint32_t  ags_image_size;
+static uint32_t  ags_image_base;  /* the variant's PROM1 bank it is mapped at */
 static io_region io[MAX_IO];
 static int       n_io;
 
@@ -54,6 +57,12 @@ void bus_set_ram_limit(uint32_t limit)
 }
 
 void bus_set_rom(uint8_t *data, uint32_t size)   { rom = data;   rom_size = size; }
+void bus_set_ags_image(uint8_t *data, uint32_t size, uint32_t base)
+{
+    ags_image = data;
+    ags_image_size = size;
+    ags_image_base = base;
+}
 
 void bus_add_io(const io_region *r)
 {
@@ -150,7 +159,11 @@ static uint8_t mem_read8(enum region_kind k, uint32_t a)
 {
     switch (k) {
     case R_RAM:   return ram[a & ram_mask];
-    case R_ROM:   a -= ROM_BASE;   return a < rom_size ? rom[a] : 0;
+    case R_ROM:
+        if (ags_image && a >= ags_image_base && a - ags_image_base < ags_image_size)
+            return ags_image[a - ags_image_base];
+        a -= ROM_BASE;
+        return a < rom_size ? rom[a] : 0;
     case R_FLASH: return flash_peek8(a - FLASH_BASE);
     case R_IOMEM: return iomem[a & iomem_mask];
     default:      return 0;

@@ -19,13 +19,15 @@ static void usage(FILE *fp)
 "usage: c2500emu --rom FILE [options]\n"
 "\n"
 "Platform:\n"
-"      --platform NAME     emulated machine: c2500 (default) or ags (Cisco\n"
-"                          AGS/CSC: Multibus layout, SCC console). AGS hardware\n"
-"                          is partial: unimplemented devices are placeholders\n"
+"      --platform NAME     emulated machine: c2500 (default), ags (= csc2),\n"
+"                          or an AGS/CSC board variant: csc1, csc2, csc3, csc4\n"
+"                          (AGS: Multibus layout, SCC console; hardware partial)\n"
 "\n"
 "Images:\n"
 "  -r, --rom FILE          boot ROM image (required)\n"
 "      --rom-scrambled MODE  auto|yes|no (default auto: detected from vectors)\n"
+"      --ags-image FILE    AGS: PROM1 system image (cdata), mapped at the\n"
+"                          variant's PROM1 bank (0x01080000/0x01400000)\n"
 "  -f, --flash FILE        system flash contents, e.g. an IOS image\n"
 "      --flash-size MB     4 or 8 (one SIMM) or 16 (two 8 MB SIMMs); default 8,\n"
 "                          or 16 when the --flash image needs it\n"
@@ -145,9 +147,10 @@ int main(int argc, char **argv)
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
-           OPT_PLATFORM };
+           OPT_PLATFORM, OPT_AGS_IMAGE };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
+        { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
         { "flash",         required_argument, 0, 'f' },
@@ -210,16 +213,34 @@ int main(int argc, char **argv)
 
     while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:dvqh", opts, NULL)) != -1) {
         switch (c) {
-        case OPT_PLATFORM:
-            if (!strcmp(optarg, "c2500"))
-                cfg.platform = PLATFORM_C2500;
-            else if (!strcmp(optarg, "ags"))
-                cfg.platform = PLATFORM_AGS;
-            else {
-                fprintf(stderr, "--platform: c2500 or ags\n");
+        case OPT_PLATFORM: {
+            static const struct {
+                const char    *name;
+                enum emu_platform plat;
+                enum emu_ags    ags;
+            } plats[] = {
+                { "c2500", PLATFORM_C2500, AGS_CSC2 },
+                { "ags",   PLATFORM_AGS,   AGS_CSC2 },
+                { "csc1",  PLATFORM_AGS,   AGS_CSC1 },
+                { "csc2",  PLATFORM_AGS,   AGS_CSC2 },
+                { "csc3",  PLATFORM_AGS,   AGS_CSC3 },
+                { "csc4",  PLATFORM_AGS,   AGS_CSC4 },
+            };
+            bool ok = false;
+            for (size_t i = 0; i < sizeof plats / sizeof plats[0]; i++)
+                if (!strcmp(optarg, plats[i].name)) {
+                    cfg.platform = plats[i].plat;
+                    cfg.ags = plats[i].ags;
+                    ok = true;
+                    break;
+                }
+            if (!ok) {
+                fprintf(stderr, "--platform: c2500, ags (=csc2), csc1, csc2, csc3, csc4\n");
                 return 1;
             }
             break;
+        }
+        case OPT_AGS_IMAGE:   cfg.ags_image = optarg; break;
         case 'r': cfg.rom_path = optarg; break;
         case 'f': cfg.flash_path = optarg; break;
         case 'n': cfg.nvram_path = optarg; break;

@@ -49,6 +49,7 @@ static struct {
     uint16_t config;          /* raw status word 0: the ROM sees ~config */
     uint16_t status1;         /* raw status word 1: mbs/mbc/capabilities/version */
     uint16_t confinit;        /* value from --confreg, restored on reset */
+    uint16_t status1_init;    /* version field for the board variant */
 } s;
 
 static uint16_t ctl_read16(void *o, uint32_t off)
@@ -114,12 +115,16 @@ void ags_sysctl_reset(void)
     s.control = 0;
     s.mblbase = s.mmbase = s.mbsize = 0;
     s.config = s.confinit;
-    s.status1 = 0;
+    s.status1 = s.status1_init;
 }
 
-void ags_sysctl_init(int confreg)
+void ags_sysctl_init(int confreg, uint8_t version)
 {
     s.confinit = confreg >= 0 ? (uint16_t)~(uint16_t)confreg : 0;
+    /* version sits at status1 bits 2-1
+     * (unverified -- the 8.0(9) ROM never reads the halfword); 1 = CSC3,
+     * 2 = CSC4, else 0 (CSC1/CSC2). */
+    s.status1_init = (uint16_t)(version & 3) << 1;
     ags_sysctl_reset();
 }
 

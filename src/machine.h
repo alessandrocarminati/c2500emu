@@ -8,7 +8,9 @@
 
 typedef struct machine_config {
     enum emu_platform platform;  /* --platform: c2500 (default) or ags */
+    enum emu_ags ags;            /* AGS board variant: --platform csc1..csc4 */
     const char *rom_path;
+    const char *ags_image;        /* AGS: PROM1 system image (cdata) at 0x01080000 */
     const char *flash_path;      /* IOS image (flash contents), optional */
     const char *nvram_path;      /* optional */
     const char *cookie_path;     /* optional */
@@ -65,6 +67,8 @@ void machine_request_quit(void);
 
 /* The emulated machine selected with --platform. */
 enum emu_platform machine_platform(void);
+/* The AGS board variant (only meaningful when machine_platform() == AGS). */
+enum emu_ags machine_ags_variant(void);
 
 /* Exact emulated time in CPU cycles, valid inside device handlers too. */
 uint64_t machine_cycles(void);

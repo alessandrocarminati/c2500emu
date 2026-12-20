@@ -13,11 +13,12 @@
 #include <stdlib.h>
 
 /* CPU type per board: the 2500 has a 68EC030 and IOS runs with
- * its instruction cache (fetch32 below); the AGS boards are 68020 (CSC2
- * "68020 @ 12MHz", CSC3 "@ 30 MHz") -- no cache, no MMU. The AGS cache model
- * stays off (cacr = 0): fetch32 passes reads straight through. CSC4 is a
- * 68EC040 (later stage): musashi M68K_CPU_TYPE_68EC040 plus a 68040 cache
- * model and the bus-error PC fixup. */
+ * its instruction cache (fetch32 below). The AGS variants: CSC1 = 68000,
+ * CSC2 "68020 @ 12MHz" / CSC3 "68020 @ 30 MHz", CSC4 = 68EC040 @ 25 MHz.
+ * The AGS cache model stays off (cacr = 0): fetch32 passes reads straight
+ * through. A CSC4 still needs the 68040 cache model (ICACHE_040/DCACHE_040
+ * in CACR) and the bus-error PC fixup -- no CSC4 ROM exists to
+ * verify against. */
 static unsigned int cpu_type = M68K_CPU_TYPE_68EC030;
 #define MAX_BP   64
 
@@ -310,10 +311,23 @@ void c2500_reset_instr(void)
 
 void cpu_init(void)
 {
-    cpu_type = machine_platform() == PLATFORM_AGS ? M68K_CPU_TYPE_68020
-                                                   : M68K_CPU_TYPE_68EC030;
-    LOGD("cpu", "CPU type %s",
-         cpu_type == M68K_CPU_TYPE_68020 ? "68020 (AGS CSC2/CSC3)" : "68EC030 (2500)");
+    static const char *const ags_names[] = { "68000 (csc1)", "68020 (csc2)",
+                                             "68020 (csc3)", "68EC040 (csc4)" };
+    const char *name;
+
+    if (machine_platform() == PLATFORM_AGS) {
+        enum emu_ags v = machine_ags_variant();
+        switch (v) {
+        case AGS_CSC1: cpu_type = M68K_CPU_TYPE_68000;  break;
+        case AGS_CSC4: cpu_type = M68K_CPU_TYPE_68EC040; break;
+        default:       cpu_type = M68K_CPU_TYPE_68020;  break;   /* csc2/csc3 */
+        }
+        name = ags_names[v];
+    } else {
+        cpu_type = M68K_CPU_TYPE_68EC030;
+        name = "68EC030 (2500)";
+    }
+    LOGD("cpu", "CPU type %s", name);
     m68k_init();
     m68k_set_cpu_type(cpu_type);
 }

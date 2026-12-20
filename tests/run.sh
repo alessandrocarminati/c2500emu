@@ -98,6 +98,40 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+    # --ags-image maps a cdata system image at 0x01080000; the 8.0(9)
+    # ROM's find_system probes that bank first, sees the 0xC0BE magic,
+    # uncompresses the image into RAM and reports the load. confreg 0x2100
+    # (bootfile 0) triggers the monitor's autoboot. The image is the
+    # uncompressed half of a reconstructed 8.0(9) GS2-S EPROM set. The ROM's
+    # uncompress path is slow: the load report appears after ~150M cycles.
+    AGS_IMG=software/Cisco-GS2-S-8.0_9/odd.bin
+    if [ -e "$AGS_IMG" ]; then
+        out=$($EMU --platform ags -q -r "$AGS_ROM" --ags-image "$AGS_IMG" --confreg 0x2100 \
+            --max-cycles 300000000 --until "F1:" </dev/null 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ]; then
+            echo "PASS ags-image"
+            pass=$((pass + 1))
+        else
+            echo "FAIL ags-image (exit $rc); last output:"
+            printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    fi
+    # board variant: csc4 (68EC040) runs the CSC2 ROM to the banner -- 68020
+    # code is a subset of the 68040 instruction set and the ROM never enables
+    # the cache (cacr stays 0)
+    out=$($EMU --platform csc4 -q -r "$AGS_ROM" --max-cycles 50000000 \
+        --until "System Bootstrap, Version 4.1(4)" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "PASS ags-csc4-banner"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-csc4-banner (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
 fi
 
 # monitor: breakpoint, watchpoint and snapshot round trip
