@@ -120,16 +120,18 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
             fail=$((fail + 1))
         fi
     fi
-    # The CSC-E Ethernet card is fitted by default. With an NVRAM
-    # configuration holding an interface address, Boot Load finds a usable
-    # interface, completes and clears its gate; network boot times out and the
-    # ROM falls back to the PROM1 image, which reaches the IOS prompt.
+    # The CSC-E Ethernet card is declared with --card (the AGS fits
+    # only declared cards). With an NVRAM configuration holding an interface
+    # address, Boot Load finds a usable interface, completes and clears its
+    # gate; network boot times out and the ROM falls back to the PROM1 image,
+    # which reaches the IOS prompt.
     AGS_BOOT_ROM=software/ags/bl/bl.4.1-4.bin
     AGS_NVRAM_SRC=ags-nvram.bin
     if [ -e "$AGS_BOOT_ROM" ] && [ -e "$AGS_IMG" ] && [ -e "$AGS_NVRAM_SRC" ]; then
         AGS_NVRAM="$TMPDIR_T/ags_boot_nvram.bin"
         cp "$AGS_NVRAM_SRC" "$AGS_NVRAM"
         out=$($EMU --platform csc2 -q -r "$AGS_BOOT_ROM" --ags-image "$AGS_IMG" \
+            --card nvram@0 --card csc-e@0 --ethernet csc-e@0/0=none \
             --confreg 0x2104 --nvram "$AGS_NVRAM" --max-cycles 8000000000 \
             --until "Press RETURN to get started!" </dev/null 2>&1)
         rc=$?
@@ -189,24 +191,94 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
-    # AGS Multibus NVRAM card: it responds at 0x020B0000 and, backed by
-    # --nvram, its contents survive a restart. (During an IOS boot the card is
-    # the one Multibus memory slot that does *not* bus-error -- the empty slots
-    # 0x0200/0800/0900/0a00 do -- so the IOS sizes it; the end-to-end "IOS
-    # config survives" check is gated on the IOS booting.)
-    # Here the card + file persistence are exercised through the debug monitor.
+    # AGS Multibus NVRAM card (declared with --card nvram@0):
+    # it responds at 0x020B0000 and, backed by --nvram, its contents survive a
+    # restart. (During an IOS boot the card is the one Multibus memory slot
+    # that does *not* bus-error -- the empty slots 0x0200/0800/0900/0a00 do --
+    # so the IOS sizes it; the end-to-end "IOS config survives" check is gated
+    # on the IOS booting.) Here the card + file persistence
+    # are exercised through the debug monitor.
     NVF="$TMPDIR_T/ags_nvram.bin"
     rm -f "$NVF"
     printf 'poke 0x020B0000 0xBEEF w\npoke 0x020B0002 0xCAFE w\nq\n' |
-        $EMU --platform ags -q -d -r "$AGS_ROM" --nvram "$NVF" --max-cycles 1 >/dev/null 2>&1
+        $EMU --platform ags -q -d -r "$AGS_ROM" --card nvram@0 \
+            --nvram "$NVF" --max-cycles 1 >/dev/null 2>&1
     out=$(printf 'x 0x020B0000 4\nq\n' |
-        $EMU --platform ags -q -d -r "$AGS_ROM" --nvram "$NVF" --max-cycles 1 2>&1)
+        $EMU --platform ags -q -d -r "$AGS_ROM" --card nvram@0 \
+            --nvram "$NVF" --max-cycles 1 2>&1)
     if printf '%s\n' "$out" | grep -q "beefcafe"; then
         echo "PASS ags-nvram"
         pass=$((pass + 1))
     else
         echo "FAIL ags-nvram; NVRAM contents did not persist:"
         printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+fi
+
+# The modular AGS command line. Invalid forms must be rejected (exit 1)
+# before the machine starts; valid forms boot; an empty cage bus-errors the
+# card slots and fitted cards answer there. Fast enough to run without QUICK.
+if [ -e "$AGS_ROM" ]; then
+    cli_fail=0
+    cli_bad() {   # the whole command line must be rejected with exit 1
+        $EMU -q -r "$AGS_ROM" --max-cycles 1 "$@" </dev/null >/dev/null 2>&1
+        rc=$?
+        if [ $rc -ne 1 ]; then
+            echo "  ags-card-cli: not rejected (exit $rc): $*"
+            cli_fail=1
+        fi
+    }
+    cli_good() {  # the whole command line must start and stop cleanly
+        $EMU -q -r "$AGS_ROM" --max-cycles 1 "$@" </dev/null >/dev/null 2>&1
+        rc=$?
+        if [ $rc -ne 0 ]; then
+            echo "  ags-card-cli: not accepted (exit $rc): $*"
+            cli_fail=1
+        fi
+    }
+    cli_bad --platform ags --card csc-e@5                      # slot out of range
+    cli_bad --platform ags --card csc-e@-1                     # not decimal
+    cli_bad --platform ags --card nvram@1                      # nvram has one slot
+    cli_bad --platform ags --card foo@0                        # unknown model
+    cli_bad --platform ags --card csc-e@0 --card csc-e@0       # duplicate card
+    cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/1=none   # no such port
+    cli_bad --platform ags --card csc-e@0 --serial csc-e@0/0=none     # wrong port type
+    cli_bad --platform ags --ethernet csc-e@0/0=none                 # card not declared
+    cli_bad --platform ags --card csc-e@0 --nvram "$TMPDIR_T/cli-nvram.bin"  # --nvram without nvram@0
+    cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/0=none \
+        --ethernet csc-e@0/0=none                               # duplicate port
+    cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/0=tap:tap0   # CSC-E: none only
+    cli_bad --platform ags --card nvram@0 --ethernet nvram@0/0=none       # nvram has no ports
+    cli_bad --platform ags --card nvram@0 --mac nvram@0/0=02:00:00:00:00:02  # no ports
+    cli_bad --platform ags --mac 02:00:00:00:00:02                       # bare --mac
+    cli_bad --platform ags --card csc-e@0 --mac csc-e@0/0=02:00:00:00:00:02 \
+        --mac csc-e@0/0=02:00:00:00:00:03                               # duplicate MAC
+    cli_bad --platform ags --card csc-e@0 --card csc-e@1 \
+        --mac csc-e@0/0=02:00:00:00:00:02 \
+        --mac csc-e@1/0=02:00:00:00:00:02                               # duplicate MAC
+    cli_bad --platform ags --eth0 none                             # fixed port
+    cli_bad --platform ags --serial0 udp:1:2:3                     # fixed port
+    cli_bad --platform c2500 --card csc-e@0                        # AGS-only option
+    cli_bad --platform c2500 --mac csc-e@0/0=02:00:00:00:00:02     # qualified --mac
+    cli_good --platform ags --card nvram@0 --card csc-e@0 --ethernet csc-e@0/0=none
+    cli_good --platform ags --ethernet csc-e@0/0=none --card csc-e@0   # order irrelevant
+    cli_good --platform ags --card CSC-E@0                         # names case-insensitive
+    cli_good --platform ags --card csc-e@3 --mac csc-e@3/0=02:00:00:00:03:07
+    # an empty cage bus-errors the card slots; fitted cards answer there
+    out=$(printf 'poke 0x02102000 0x34 w\npoke 0x020B0000 0xbeef w\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --max-cycles 1 2>&1)
+    printf '%s\n' "$out" | grep -q "bus error at 02102000" || cli_fail=1
+    printf '%s\n' "$out" | grep -q "bus error at 020b0000" || cli_fail=1
+    out=$(printf 'poke 0x02102000 0x34 w\npoke 0x020B0000 0xbeef w\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --max-cycles 1 \
+            --card nvram@0 --card csc-e@0 2>&1)
+    printf '%s\n' "$out" | grep -q "bus error" && cli_fail=1
+    if [ $cli_fail -eq 0 ]; then
+        echo "PASS ags-card-cli"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-card-cli (see above)"
         fail=$((fail + 1))
     fi
 fi

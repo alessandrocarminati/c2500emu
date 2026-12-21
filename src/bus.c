@@ -145,17 +145,18 @@ static void io_write16(io_region *r, uint32_t off, uint16_t v)
 enum region_kind { R_RAM, R_ROM, R_FLASH, R_IO, R_IOMEM, R_EMPTY_RO, R_FAULT };
 
 /* AGS / CSC map: EPROM space at 0x01000000 (ROM0 + PROM1 banks), Multibus
- * memory and I/O windows -- a bus error means "no card fitted", except the
- * NVRAM card at 0x020B0000 -- on-board registers at
- * 0x02110000-0x0212FFFF. No flash, no separate I/O memory. RAM does not
- * alias: everything at or above the installed size bus-errors, which is how
- * the ROM sizes memory. */
+ * memory and I/O windows -- a bus error means "no card fitted", including the
+ * NVRAM card at 0x020B0000 and the CSC-E slots, unless --card declares them
+ * -- on-board registers at 0x02110000-0x0212FFFF. No flash, no separate
+ * I/O memory. RAM does not alias: everything at or above the installed size
+ * bus-errors, which is how the ROM sizes memory. */
 static enum region_kind ags_classify(uint32_t a)
 {
     if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
     if (a < 0x02000000u) return R_ROM;
     if (a < AGS_NVRAM_BASE) return R_FAULT;                 /* Multibus, no card */
-    if (a < AGS_NVRAM_BASE + AGS_NVRAM_SIZE) return R_IO;   /* NVRAM card */
+    if (a < AGS_NVRAM_BASE + AGS_NVRAM_SIZE)
+        return find_io(a) ? R_IO : R_FAULT;                 /* NVRAM card, if fitted */
     if (a < 0x02110000u) return find_io(a) ? R_IO : R_FAULT; /* fitted cards only */
     if (a < 0x02130000u) return R_IO;
     if (a < 0x05000000u) return R_FAULT;

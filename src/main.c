@@ -75,8 +75,22 @@ static void usage(FILE *fp)
 "      --eth0 SPEC, --eth1 SPEC   Ethernet backend: none (default, no cable),\n"
 "                          tap:NAME, or udp:LPORT:HOST:RPORT (one frame per\n"
 "                          datagram; point two emulators at each other). The\n"
-"                          AGS CSC-E card is always fitted but has no packet\n"
-"                          backend yet: only none is accepted for --eth0\n"
+"                          2500's ports are fixed; the AGS uses --card below\n"
+"\n"
+"AGS cards (Multibus cage; --platform ags/csc1..csc4 only):\n"
+"      --card MODEL@SLOT     fit a Multibus card (repeatable). Models:\n"
+"                          csc-e: Ethernet, slots 0-4, at 0x02102000+slot*0x2000\n"
+"                          nvram: slot 0, configuration NVRAM at 0x020B0000\n"
+"      --ethernet MODEL@SLOT/PORT=SPEC   backend for a card's Ethernet port\n"
+"                          (the CSC-E has no packet backend yet: only none;\n"
+"                          omitting =SPEC means none)\n"
+"      --serial MODEL@SLOT/PORT=SPEC     backend for a card's serial port\n"
+"      --mac MODEL@SLOT/PORT=ADDR        override an Ethernet port's MAC\n"
+"                          (default 02:00:00:00:00:01)\n"
+"                          e.g. --platform csc2 --card nvram@0 --card csc-e@0\n"
+"                               --ethernet csc-e@0/0=none\n"
+"                          the 2500 uses --eth0/--eth1/--serial0/--serial1 and\n"
+"                          a plain --mac ADDR instead\n"
 "\n"
 "Run control:\n"
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
@@ -125,27 +139,6 @@ static uint64_t parse_u64(const char *s, const char *what)
     return v;
 }
 
-/* "0000.0c38.897e", "00:00:0c:38:89:7e" or "00-00-0c-38-89-7e" */
-static int parse_mac(const char *s, uint8_t mac[6])
-{
-    char hex[13];
-    int n = 0;
-    for (; *s; s++) {
-        if (*s == '.' || *s == ':' || *s == '-')
-            continue;
-        if (!isxdigit((unsigned char)*s) || n == 12)
-            return -1;
-        hex[n++] = *s;
-    }
-    if (n != 12)
-        return -1;
-    for (int i = 0; i < 6; i++) {
-        char b[3] = { hex[2 * i], hex[2 * i + 1], 0 };
-        mac[i] = (uint8_t)strtoul(b, NULL, 16);
-    }
-    return 0;
-}
-
 int main(int argc, char **argv)
 {
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
@@ -153,10 +146,13 @@ int main(int argc, char **argv)
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
-           OPT_PLATFORM, OPT_AGS_IMAGE };
+           OPT_PLATFORM, OPT_AGS_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
+        { "card",          required_argument, 0, OPT_CARD },
+        { "ethernet",      required_argument, 0, OPT_ETHERNET },
+        { "serial",        required_argument, 0, OPT_SERIAL },
         { "rom",           required_argument, 0, 'r' },
         { "rom-scrambled", required_argument, 0, OPT_SCRAMBLED },
         { "flash",         required_argument, 0, 'f' },
@@ -215,6 +211,12 @@ int main(int argc, char **argv)
     bool debug = false;
     const char *load_state = NULL;
     bool telnet_wait = false;
+    /* AGS card selectors, kept verbatim until the platform is known
+     * (--platform may come after them); validated before machine_init. */
+    enum { AGS_SEL_MAX = 32 };
+    const char *card_sels[AGS_SEL_MAX], *eth_sels[AGS_SEL_MAX];
+    const char *ser_sels[AGS_SEL_MAX], *mac_sels[AGS_SEL_MAX];
+    int n_card_sels = 0, n_eth_sels = 0, n_ser_sels = 0, n_mac_sels = 0;
     int c;
 
     while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:dvqh", opts, NULL)) != -1) {
@@ -236,7 +238,7 @@ int main(int argc, char **argv)
             for (size_t i = 0; i < sizeof plats / sizeof plats[0]; i++)
                 if (!strcmp(optarg, plats[i].name)) {
                     cfg.platform = plats[i].plat;
-                    cfg.ags = plats[i].ags;
+                    cfg.variant = plats[i].ags;
                     ok = true;
                     break;
                 }
@@ -247,6 +249,27 @@ int main(int argc, char **argv)
             break;
         }
         case OPT_AGS_IMAGE:   cfg.ags_image = optarg; break;
+        case OPT_CARD:
+            if (n_card_sels == AGS_SEL_MAX) {
+                fprintf(stderr, "too many --card options\n");
+                return 1;
+            }
+            card_sels[n_card_sels++] = optarg;
+            break;
+        case OPT_ETHERNET:
+            if (n_eth_sels == AGS_SEL_MAX) {
+                fprintf(stderr, "too many --ethernet options\n");
+                return 1;
+            }
+            eth_sels[n_eth_sels++] = optarg;
+            break;
+        case OPT_SERIAL:
+            if (n_ser_sels == AGS_SEL_MAX) {
+                fprintf(stderr, "too many --serial options\n");
+                return 1;
+            }
+            ser_sels[n_ser_sels++] = optarg;
+            break;
         case 'r': cfg.rom_path = optarg; break;
         case 'f': cfg.flash_path = optarg; break;
         case 'n': cfg.nvram_path = optarg; break;
@@ -334,13 +357,21 @@ int main(int argc, char **argv)
             }
             break;
         case OPT_MAC:
-            if (parse_mac(optarg, cfg.mac) != 0) {
-                fprintf(stderr, "--mac: expected 0000.0c38.897e or 00:00:0c:38:89:7e\n");
-                return 1;
+            if (strchr(optarg, '@')) {       /* qualified: AGS cards only */
+                if (n_mac_sels == AGS_SEL_MAX) {
+                    fprintf(stderr, "too many --mac options\n");
+                    return 1;
+                }
+                mac_sels[n_mac_sels++] = optarg;
+            } else {
+                if (ags_parse_mac(optarg, cfg.mac) != 0) {
+                    fprintf(stderr, "--mac: expected 0000.0c38.897e or 00:00:0c:38:89:7e\n");
+                    return 1;
+                }
+                if (cfg.mac[0] & 1)
+                    fprintf(stderr, "warning: --mac %s is a multicast address\n", optarg);
+                cfg.has_mac = true;
             }
-            if (cfg.mac[0] & 1)
-                fprintf(stderr, "warning: --mac %s is a multicast address\n", optarg);
-            cfg.has_mac = true;
             break;
         case OPT_SERIAL_NUMBER: {
             size_t n = strlen(optarg);
@@ -372,6 +403,47 @@ int main(int argc, char **argv)
         case OPT_TRACE_START: cfg.trace_start = parse_u64(optarg, "instruction number"); break;
         case 'h': usage(stdout); return 0;
         default:  usage(stderr); return 1;
+        }
+    }
+    /* Card options are platform-specific: the 2500's ports are fixed,
+     * the AGS declares its Multibus cards explicitly. --platform may appear
+     * anywhere, so this runs after the whole command line is parsed, before
+     * machine_init. */
+    if (cfg.platform == PLATFORM_C2500) {
+        if (n_card_sels || n_eth_sels || n_ser_sels || n_mac_sels) {
+            fprintf(stderr, "--card/--ethernet/--serial and a qualified --mac are "
+                    "AGS-only: the 2500's ports are fixed (--eth0/--eth1/"
+                    "--serial0/--serial1, --mac ADDR)\n");
+            return 1;
+        }
+    } else {
+        if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1]) {
+            fprintf(stderr, "--eth0/--eth1/--serial0/--serial1 are 2500-only: the "
+                    "AGS fits cards with --card/--ethernet/--serial\n");
+            return 1;
+        }
+        if (cfg.has_mac) {
+            fprintf(stderr, "--mac on the AGS: use --mac MODEL@SLOT/PORT=ADDR\n");
+            return 1;
+        }
+        for (int i = 0; i < n_card_sels; i++)
+            if (ags_declare_card(&cfg.ags, card_sels[i]) != 0)
+                return 1;
+        for (int i = 0; i < n_eth_sels; i++)
+            if (ags_declare_port(&cfg.ags, eth_sels[i], AGS_PORT_ETHERNET) != 0)
+                return 1;
+        for (int i = 0; i < n_ser_sels; i++)
+            if (ags_declare_port(&cfg.ags, ser_sels[i], AGS_PORT_SERIAL) != 0)
+                return 1;
+        for (int i = 0; i < n_mac_sels; i++)
+            if (ags_declare_mac(&cfg.ags, mac_sels[i]) != 0)
+                return 1;
+        if (ags_hw_validate(&cfg.ags) != 0)
+            return 1;
+        if (cfg.nvram_path && !ags_card_find(&cfg.ags, "nvram", 0)) {
+            fprintf(stderr, "--nvram on the AGS: the NVRAM card must be declared "
+                    "first (--card nvram@0)\n");
+            return 1;
         }
     }
     if (!cfg.rom_path || optind != argc) {

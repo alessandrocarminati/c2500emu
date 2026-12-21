@@ -47,13 +47,14 @@ void machine_request_quit(void) { quit_requested = 1; }
 
 enum emu_platform machine_platform(void) { return cfg.platform; }
 
-enum emu_ags machine_ags_variant(void) { return cfg.ags; }
+enum emu_ags machine_ags_variant(void) { return cfg.variant; }
 
 /* The PROM1 system-image bank for the variant: CSC3/CSC4 use the 8 MB bank
  * (0x01400000); CSC1/CSC2 the ROMSIZE-derived one. */
 static uint32_t ags_prom1_base(void)
 {
-    return (cfg.ags == AGS_CSC3 || cfg.ags == AGS_CSC4) ? PROM1_8MB : PROM1_BASE;
+    return (cfg.variant == AGS_CSC3 || cfg.variant == AGS_CSC4) ? PROM1_8MB
+                                                                : PROM1_BASE;
 }
 
 static double elapsed_host(void)
@@ -235,8 +236,9 @@ static int init_c2500_devices(void)
 }
 
 /* AGS: the on-board devices are the real ones (control/status, timer, SCC
- * console); the 2500-only options do not apply and are warned about and
- * dropped. */
+ * console); the Multibus cards are declared with --card/--ethernet/--serial
+ * and only the declared ones are fitted. The 2500-only options do not
+ * apply and are warned about and dropped. */
 static int init_ags_devices(void)
 {
     if (cfg.flash_path || cfg.save_flash)
@@ -248,18 +250,45 @@ static int init_ags_devices(void)
         LOGW("machine", "cookie options ignored: the AGS has no configuration cookie");
     cfg.cookie_path = NULL;
     cfg.save_cookie = NULL;
-    if (cfg.eth[1] || cfg.serial[0] || cfg.serial[1])
-        LOGW("machine", "--eth1/--serial ignored: no such AGS card fitted");
-    if (cfg.eth[0] && strcmp(cfg.eth[0], "none")) {
-        LOGE("machine", "AGS CSC-E has no packet backend; use --eth0 none or omit --eth0");
-        return -1;
+
+    /* Fit the declared Multibus cards, in declaration order:
+     * nvram@0 is the NVRAM card at 0x020B0000; csc-e@N the CSC-E Ethernet at
+     * 0x02102000 + N*0x2000 (the 3COM slots). An Ethernet port
+     * keeps its declared MAC, else the card default for unit 0. */
+    for (int i = 0; i < cfg.ags.n_cards; i++) {
+        const ags_card *card = &cfg.ags.cards[i];
+        if (!strcmp(card->model, "nvram")) {
+            ags_nvram_init();
+            bus_add_io(ags_nvram_region());
+            if (cfg.nvram_path) {
+                if (ags_nvram_open(cfg.nvram_path, cfg.nvram_readonly) != 0) {
+                    LOGE("machine", "cannot open AGS NVRAM image %s",
+                         cfg.nvram_path);
+                    return -1;
+                }
+            } else {
+                LOGI("machine", "no --nvram: the Multibus NVRAM card is not backed "
+                     "by a file (configuration changes are lost on exit)");
+            }
+        } else if (!strcmp(card->model, "csc-e")) {
+            uint8_t mac[6];
+            const ags_port *p = &card->ports[0];    /* Ethernet port 0 */
+            if (p->has_mac)
+                memcpy(mac, p->mac, sizeof mac);
+            else
+                ags_csce_default_mac(0, mac);
+            bus_add_io(ags_csce_region(card->slot, mac));
+            LOGI("machine", "CSC-E Ethernet0 at %08x (no packet backend)",
+                 AGS_CSCE_BASE + (uint32_t)card->slot * AGS_CSCE_SIZE);
+        } else {
+            LOGE("machine", "unknown card model '%s' (validated already?)",
+                 card->model);
+            return -1;
+        }
     }
-    static const uint8_t default_mac[6] = { 0x02, 0, 0, 0, 0, 1 };
-    bus_add_io(ags_csce_region(cfg.has_mac ? cfg.mac : default_mac));
-    LOGI("machine", "CSC-E Ethernet0 at 02102000 (no packet backend)");
 
     ags_sysctl_init(cfg.confreg,
-                    cfg.ags == AGS_CSC3 ? 1 : cfg.ags == AGS_CSC4 ? 2 : 0);
+                    cfg.variant == AGS_CSC3 ? 1 : cfg.variant == AGS_CSC4 ? 2 : 0);
     if (cfg.confreg >= 0)
         LOGI("machine", "configuration register 0x%04x (status register, inverted "
              "on read)", cfg.confreg);
@@ -272,20 +301,10 @@ static int init_ags_devices(void)
     bus_add_io(ags_timer_region());
     scc_init();
     bus_add_io(scc_region());
-    ags_nvram_init();
-    bus_add_io(ags_nvram_region());
-    if (cfg.nvram_path) {
-        if (ags_nvram_open(cfg.nvram_path, cfg.nvram_readonly) != 0) {
-            LOGE("machine", "cannot open AGS NVRAM image %s", cfg.nvram_path);
-            return -1;
-        }
-    } else {
-        LOGI("machine", "no --nvram: the Multibus NVRAM card is not backed by a "
-             "file (configuration changes are lost on exit)");
-    }
     static const char *const names[] = { "csc1", "csc2", "csc3", "csc4" };
     LOGI("machine", "AGS platform (%s): control/status registers, 8254 timer, "
-         "SCC console, Multibus NVRAM", names[cfg.ags]);
+         "SCC console, %d Multibus card%s fitted", names[cfg.variant],
+         cfg.ags.n_cards, cfg.ags.n_cards == 1 ? "" : "s");
     return 0;
 }
 
@@ -421,7 +440,17 @@ int machine_set_link(const char *port, const char *spec)
 void machine_links_info(FILE *fp)
 {
     if (cfg.platform == PLATFORM_AGS) {
-        fputs("Ethernet0  CSC-E, not connected (no packet backend)\n", fp);
+        bool any = false;
+        for (int i = 0; i < cfg.ags.n_cards; i++) {
+            const ags_card *c = &cfg.ags.cards[i];
+            if (!strcmp(c->model, "csc-e")) {
+                fprintf(fp, "Ethernet0  CSC-E slot %d, not connected "
+                        "(no packet backend)\n", c->slot);
+                any = true;
+            }
+        }
+        if (!any)
+            fputs("no Ethernet cards fitted\n", fp);
         return;
     }
     for (int i = 0; i < 2; i++)

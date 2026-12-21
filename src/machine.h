@@ -3,12 +3,14 @@
 #define C2500_MACHINE_H
 
 #include "common.h"
+#include "ags_cards.h"
 
 #define CPU_HZ 20000000u   /* 68EC030 at 20 MHz */
 
 typedef struct machine_config {
     enum emu_platform platform;  /* --platform: c2500 (default) or ags */
-    enum emu_ags ags;            /* AGS board variant: --platform csc1..csc4 */
+    enum emu_ags variant;        /* AGS board variant: --platform csc1..csc4 */
+    struct ags_hw ags;           /* AGS Multibus cards: --card/--ethernet/... */
     const char *rom_path;
     const char *ags_image;        /* AGS: PROM1 system image (cdata) at 0x01080000 */
     const char *flash_path;      /* IOS image (flash contents), optional */

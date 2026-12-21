@@ -27,8 +27,9 @@
  *                          CSC3/CSC4), reads 0 when no image is fitted;
  *                          writes bus-error
  *   0x02000000-0x020FFFFF  Multibus memory window: bus error, no cards fitted
- *                          (the NVRAM card fits at 0x020B0000)
- *   0x02100000-0x0210FFFF  Multibus I/O window: bus error, no cards
+ *                          (the NVRAM card at 0x020B0000 is --card nvram@0)
+ *   0x02100000-0x0210FFFF  Multibus I/O window: bus error, no cards; the CSC-E
+ *                          slots are --card csc-e@0..4
  *   0x02110000-0x0212FFFF  on-board I/O: control/status/Multibus base
  *                          registers (dev/ags_sysctl.c), 8254 + TCONTROL
  *                          (dev/timer.c), SCC console (dev/scc.c); unclaimed
