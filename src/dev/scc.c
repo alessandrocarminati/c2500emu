@@ -30,11 +30,12 @@
  *    BRG and the channel counter/timers are stored but not run;
  *  - channel A is the console (host stdio/telnet); channel B's registers
  *    work but nothing is wired to it (like the 2500 DUART's aux port);
- *  - interrupts are register-modelled (ier/ivr/icr) but not delivered: the
- *    AGS takes them vectored (vector from ivr, the UART IRQ vectors 1-8 = 0x40-0x47),
- *    which the 2500's IPL autovector intc does not model. The boot ROM
+ *  - interrupts are delivered: the AGS takes them vectored (vector from ivr,
+ *    the UART IRQ vectors 1-8 = 0x40-0x47). scc.c drives an IPL-5 level
+ *    source and registers a vector provider with the intc, so c2500_int_ack
+ *    returns the S68562 vector instead of the IPL autovector. The boot ROM
  *    console is polled (CMR2_POLLED), so no interrupts are needed for the
- *    ROM banner; interrupt delivery is a later task.
+ *    ROM banner.
  *  - the receive line is clean: characters arrive with CHAR_CMP set, no
  *    parity/framing errors; DCD/CTS read asserted and never change;
  *  - the boot ROM's init "dance": CCR=TBREAK sets
@@ -45,6 +46,7 @@
 #include <string.h>
 #include "scc.h"
 #include "../state.h"
+#include "../intc.h"
 #include "../host/console.h"
 
 #define CMR2_LOOP   0x80
@@ -67,6 +69,28 @@
 #define GSR_B_RXRDY 0x10
 #define GSR_A_TXRDY 0x02
 #define GSR_A_RXRDY 0x01
+
+/* Interrupt enable register (per channel). The IER_RSR_*
+ * bits gate the matching RSR bit pairs: _76=bits7:6, _54=5:4, _32=3:2, _10=1:0. */
+#define IER_DCD_CTS   0x80
+#define IER_TX_RDY    0x40
+#define IER_TRSR_73   0x20
+#define IER_RX_RDY    0x10
+#define IER_RSR_76    0x08
+#define IER_RSR_54    0x04
+#define IER_RSR_32    0x02
+#define IER_RSR_10    0x01
+
+/* Interrupt control register - shared, lives in channel A's slot (channel B's
+ * icr is "Not used"). Drives vectoring, channel priority and
+ * which channels may interrupt at all. */
+#define ICR_INTERLEAVE_B 0xC0
+#define ICR_INTERLEAVE_A 0x80
+#define ICR_PRIORITY_B   0x40
+#define ICR_PRIORITY_A   0x00
+#define ICR_VSTATUS      0x04
+#define ICR_A_ENABLE     0x02
+#define ICR_B_ENABLE     0x01
 
 #define FIFO_DEPTH 4
 
@@ -103,6 +127,78 @@ static uint8_t trsr_value(const struct channel *c)
     if (c->break_ack)
         v |= TRSR_BREAK_ACK;
     return v;
+}
+
+/*
+ * Highest-priority pending interrupt type for a channel:
+ *   0 = receiver ready, 1 = transmitter ready, 2 = receiver status change.
+ * Returns -1 when nothing is pending. The counter/timer (type 3) is not
+ * modelled (no baud-rate timing), so it never pends. IER_DCD_CTS and
+ * IER_TRSR_73 are likewise inert here: the model holds DCD/CTS constantly
+ * asserted with no change bits, and TRSR only carries TX_EMPTY/BREAK_ACK.
+ */
+static int ch_pending_type(const struct channel *c)
+{
+    uint8_t rsr_mask = 0;
+
+    if (c->ier & IER_RSR_76) rsr_mask |= 0xC0;
+    if (c->ier & IER_RSR_54) rsr_mask |= 0x30;
+    if (c->ier & IER_RSR_32) rsr_mask |= 0x0C;
+    if (c->ier & IER_RSR_10) rsr_mask |= 0x03;
+
+    if ((c->ier & IER_RX_RDY) && c->fifo_n)
+        return 0;
+    if ((c->ier & IER_TX_RDY) && c->tx_en)
+        return 1;
+    if (c->rsr & rsr_mask)
+        return 2;
+    return -1;
+}
+
+/*
+ * Vector for the highest-priority pending SCC interrupt, or 0 if none.
+ * The source occupies vector bits 2:0 when ICR_VSTATUS is set:
+ * source = (channel << 2) | type, i.e. the UART IRQ vectors 1-8 = 0x40-0x47
+ * for ivr = 0x40. Channel order follows ICR_PRIORITY (bit 6:
+ * B first); within a channel RX beats TX beats status. The shared ICR and
+ * the base IVR live in channel A's slot.
+ */
+static unsigned int scc_vector(void)
+{
+    uint8_t icr = d.ch[0].icr;
+    int order[2] = { 0, 1 };
+    int i;
+
+    if (!(icr & (ICR_A_ENABLE | ICR_B_ENABLE)))
+        return 0;
+    if (icr & ICR_PRIORITY_B) {
+        order[0] = 1;
+        order[1] = 0;
+    }
+    for (i = 0; i < 2; i++) {
+        int ch = order[i];
+        struct channel *c = &d.ch[ch];
+        int enabled = (ch == 0) ? (icr & ICR_A_ENABLE) : (icr & ICR_B_ENABLE);
+        int type;
+
+        if (!enabled)
+            continue;
+        type = ch_pending_type(c);
+        if (type < 0)
+            continue;
+        if (icr & ICR_VSTATUS)
+            return (d.ch[0].ivr & 0xF8) | (unsigned int)(ch << 2) |
+                   (unsigned int)type;
+        return d.ch[0].ivr;
+    }
+    return 0;
+}
+
+/* Level source to the intc: asserted while the SCC has a pending enabled
+ * interrupt. Also the vector provider registered for IPL 5 (AGS only). */
+static void update_irq(void)
+{
+    intc_set_line(IRQ_LEVEL_SCC, IRQ_SRC_SCC, scc_vector() != 0);
 }
 
 static void rx_push(struct channel *c, uint8_t v)
@@ -188,7 +284,11 @@ static uint8_t scc_read8(void *o, uint32_t off)
     case 0x0c: return c->cth;
     case 0x0d: return c->ctl;
     case 0x0e: return c->pcr;
-    case 0x14: return rx_pop(c);
+    case 0x14: {
+        uint8_t v = rx_pop(c);
+        update_irq();
+        return v;
+    }
     case 0x18: return c->rsr;
     case 0x19: return trsr_value(c);
     case 0x1a: return ICTSR_DCD | ICTSR_CTS;
@@ -231,16 +331,22 @@ static void scc_write8(void *o, uint32_t off, uint8_t v)
     case 0x1f: c->icr = v; break;
     default: break;                                        /* rxfifo, ictsr, fill1 */
     }
+    update_irq();
 }
 
 void scc_advance(uint64_t cycles)
 {
     struct channel *a = &d.ch[0];
     int ch;
+    bool pushed = false;
 
     (void)cycles;   /* no baud-rate timing: input moves when the guest reads */
-    while (a->rx_en && a->fifo_n < FIFO_DEPTH && (ch = console_getc()) >= 0)
+    while (a->rx_en && a->fifo_n < FIFO_DEPTH && (ch = console_getc()) >= 0) {
         rx_push(a, (uint8_t)ch);
+        pushed = true;
+    }
+    if (pushed)
+        update_irq();
 }
 
 void scc_send_break(void)
@@ -250,6 +356,7 @@ void scc_send_break(void)
     if (a->rx_en) {
         rx_push(a, 0);
         a->rsr |= RSR_BRK_START | RSR_BRK_END | RSR_FRAME;
+        update_irq();
     }
 }
 
@@ -261,6 +368,7 @@ void scc_reset(void)
 void scc_init(void)
 {
     scc_reset();
+    intc_set_vector_provider(IRQ_LEVEL_SCC, scc_vector);
 }
 
 static const io_region region = {
