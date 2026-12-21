@@ -30,7 +30,10 @@ hook refuses to publish Cisco images (`make check-ios` runs the same scan).
 For an AGS/CSC, the Multibus layout has an SCC console, and the cards are
 declared explicitly (only the declared ones are fitted): the 64 KB NVRAM card
 needs `--card nvram@0`; a CSC-E Ethernet card (`csc-e@0`..`csc-e@4`, register/
-buffer model only, no packet backend) is fitted by its `--ethernet` option.
+buffer model only, no packet backend) is fitted by its `--ethernet` option. A
+CSC-MCI synchronous serial controller (`csc-mci@0`..`csc-mci@7`, 2 serial
+channels per unit) is fitted by `--card csc-mci@0`; GS creates the serial
+interfaces, but their data path is not emulated yet.
 `ags-nvram.bin` holds a configuration with Ethernet0 at `172.16.1.1/24`; use
 `--confreg 0x2104` to try network boot and fall back to the PROM1 system image:
 

@@ -144,6 +144,35 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
             fail=$((fail + 1))
         fi
     fi
+    # The CSC-MCI controller passes its memory test and the interface reset
+    # creates the serial interfaces, which GS 8.0(9) reports in the
+    # startup banner ("1 MCI controller."; "2 Serial network interface.").
+    # The reset runs at the end of controller init; it
+    # enables the channel with MCI_CMD_STATUS/MCI_IF_ENABLE and logs
+    # "failed to reset properly, code 0x8008" when the command is not
+    # implemented, so the banner run must stay
+    # free of that message. The data path is a later stage; with the
+    # new unconfigured interfaces GS then prompts "For interface Serial 0 /
+    # Enter Internet address", so the run stops at the banner rather than the
+    # IOS prompt.
+    if [ -e "$AGS_BOOT_ROM" ] && [ -e "$AGS_IMG" ] && [ -e "$AGS_NVRAM_SRC" ]; then
+        AGS_NVRAM="$TMPDIR_T/ags_mci_nvram.bin"
+        cp "$AGS_NVRAM_SRC" "$AGS_NVRAM"
+        out=$($EMU --platform csc2 -q -r "$AGS_BOOT_ROM" --ags-image "$AGS_IMG" \
+            --card nvram@0 --ethernet csc-e@0/0=none --card csc-mci@0 \
+            --confreg 0x2104 --nvram "$AGS_NVRAM" --max-cycles 8000000000 \
+            --until "2 Serial network interface" </dev/null 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ] && printf '%s\n' "$out" | grep -q "1 MCI controller" \
+            && ! printf '%s\n' "$out" | grep -q "failed to reset"; then
+            echo "PASS ags-mci"
+            pass=$((pass + 1))
+        else
+            echo "FAIL ags-mci (exit $rc); last output:"
+            printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    fi
     # board variant: csc4 (68EC040) runs the CSC2 ROM to the banner -- 68020
     # code is a subset of the 68040 instruction set and the ROM never enables
     # the cache (cacr stays 0)

@@ -12,6 +12,7 @@
 #include "common.h"
 
 #define AGS_CSC_E_SLOTS 5   /* csc-e: 3COM slots 0-4 */
+#define AGS_CSC_MCI_SLOTS 8 /* csc-mci: Multibus I/O controller units 0-7 */
 #define AGS_CARDS_MAX   8   /* most cards one cage may declare */
 
 enum ags_port_kind { AGS_PORT_ETHERNET, AGS_PORT_SERIAL };
@@ -76,5 +77,9 @@ int ags_hw_validate(const ags_hw *hw);
 
 /* Find a declared card by model@slot (model case-insensitive), or NULL. */
 ags_card *ags_card_find(ags_hw *hw, const char *model, unsigned slot);
+
+/* Number of ports the card's model defines (csc-e: 1 Ethernet, csc-mci: 2
+ * serial, nvram: 0). 0 for an unknown model. */
+int ags_card_n_ports(const ags_card *card);
 
 #endif

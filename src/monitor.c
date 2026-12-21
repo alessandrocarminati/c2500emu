@@ -24,6 +24,7 @@
 #include "dev/scc.h"
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
+#include "dev/ags_mci.h"
 #include "machine.h"
 #include "host/console.h"
 
@@ -377,6 +378,7 @@ static void cmd_info(void)
         scc_info(stdout);
         ags_sysctl_info(stdout);
         ags_nvram_info(stdout);
+        ags_mci_info(stdout);
     }
     flash_info(stdout);
     lance_info(stdout);

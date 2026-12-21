@@ -25,6 +25,10 @@ static const struct ags_model ags_models[] = {
     /* Multibus NVRAM card: the single NVRAM slot of the memory window
      * (0x020B0000). No ports. */
     { "nvram", 1, 0, AGS_PORT_ETHERNET },
+    /* CSC-MCI synchronous serial controller: Multibus I/O units 0-7
+     * (0x0210C000 + unit*0x40). The CSC-2T profile carries 2
+     * high-speed serial channels; the data path is a later stage. */
+    { "csc-mci", AGS_CSC_MCI_SLOTS, 2, AGS_PORT_SERIAL },
 };
 
 static const struct ags_model *ags_model_find(const char *name)
@@ -42,6 +46,12 @@ ags_card *ags_card_find(ags_hw *hw, const char *model, unsigned slot)
             !strcasecmp(hw->cards[i].model, model))
             return &hw->cards[i];
     return NULL;
+}
+
+int ags_card_n_ports(const ags_card *card)
+{
+    const struct ags_model *m = ags_model_find(card->model);
+    return m ? m->n_ports : 0;
 }
 
 /* ---- selectors ------------------------------------------------------------- */

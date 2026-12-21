@@ -80,6 +80,8 @@ static void usage(FILE *fp)
 "AGS cards (Multibus cage; --platform ags/csc1..csc4 only):\n"
 "      --card MODEL@SLOT     fit a Multibus card (repeatable). Models:\n"
 "                          csc-e: Ethernet, slots 0-4, at 0x02102000+slot*0x2000\n"
+"                          csc-mci: synchronous serial, units 0-7, at\n"
+"                                   0x0210C000+unit*0x40 (2 serial channels)\n"
 "                          nvram: slot 0, configuration NVRAM at 0x020B0000\n"
 "                          (needed for nvram, or to fit a card without\n"
 "                          configuring its ports)\n"
