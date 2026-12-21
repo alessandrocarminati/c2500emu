@@ -166,6 +166,26 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+    # AGS Multibus NVRAM card: it responds at 0x020B0000 and, backed by
+    # --nvram, its contents survive a restart. (During an IOS boot the card is
+    # the one Multibus memory slot that does *not* bus-error -- the empty slots
+    # 0x0200/0800/0900/0a00 do -- so the IOS sizes it; the end-to-end "IOS
+    # config survives" check is gated on the IOS booting.)
+    # Here the card + file persistence are exercised through the debug monitor.
+    NVF="$TMPDIR_T/ags_nvram.bin"
+    rm -f "$NVF"
+    printf 'poke 0x020B0000 0xBEEF w\npoke 0x020B0002 0xCAFE w\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --nvram "$NVF" --max-cycles 1 >/dev/null 2>&1
+    out=$(printf 'x 0x020B0000 4\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --nvram "$NVF" --max-cycles 1 2>&1)
+    if printf '%s\n' "$out" | grep -q "beefcafe"; then
+        echo "PASS ags-nvram"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-nvram; NVRAM contents did not persist:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
 fi
 
 # monitor: breakpoint, watchpoint and snapshot round trip

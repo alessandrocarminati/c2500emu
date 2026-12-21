@@ -22,6 +22,7 @@
 #include "dev/sysctl.h"
 #include "dev/timer.h"
 #include "dev/ags_sysctl.h"
+#include "dev/ags_nvram.h"
 #include "dev/scc.h"
 #include "host/console.h"
 #include "host/net.h"
@@ -234,7 +235,7 @@ static int init_c2500_devices(void)
 /* AGS: the on-board devices are the real ones (control/status, timer, SCC
  * console); the 2500-only options do not apply and are warned about and
  * dropped. */
-static void init_ags_devices(void)
+static int init_ags_devices(void)
 {
     if (cfg.flash_path || cfg.save_flash)
         LOGW("machine", "--flash/--save-flash ignored: the AGS has no flash "
@@ -245,10 +246,6 @@ static void init_ags_devices(void)
         LOGW("machine", "cookie options ignored: the AGS has no configuration cookie");
     cfg.cookie_path = NULL;
     cfg.save_cookie = NULL;
-    if (cfg.nvram_path || cfg.nvram_readonly)
-        LOGW("machine", "--nvram ignored: the AGS NVRAM is a Multibus card, "
-             "not the 2500 EEPROM");
-    cfg.nvram_path = NULL;
     if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1])
         LOGW("machine", "--eth/--serial ignored: the AGS ports are Multibus cards");
 
@@ -266,9 +263,21 @@ static void init_ags_devices(void)
     bus_add_io(ags_timer_region());
     scc_init();
     bus_add_io(scc_region());
+    ags_nvram_init();
+    bus_add_io(ags_nvram_region());
+    if (cfg.nvram_path) {
+        if (ags_nvram_open(cfg.nvram_path, cfg.nvram_readonly) != 0) {
+            LOGE("machine", "cannot open AGS NVRAM image %s", cfg.nvram_path);
+            return -1;
+        }
+    } else {
+        LOGI("machine", "no --nvram: the Multibus NVRAM card is not backed by a "
+             "file (configuration changes are lost on exit)");
+    }
     static const char *const names[] = { "csc1", "csc2", "csc3", "csc4" };
     LOGI("machine", "AGS platform (%s): control/status registers, 8254 timer, "
-         "SCC console", names[cfg.ags]);
+         "SCC console, Multibus NVRAM", names[cfg.ags]);
+    return 0;
 }
 
 int machine_init(const machine_config *c)
@@ -317,7 +326,8 @@ int machine_init(const machine_config *c)
         if (init_c2500_devices() != 0)
             return -1;
     } else {
-        init_ags_devices();
+        if (init_ags_devices() != 0)
+            return -1;
     }
 
     cpu_init();
@@ -564,6 +574,7 @@ void machine_report(enum stop_reason why)
 void machine_shutdown(void)
 {
     nvram_close();
+    ags_nvram_close();
     if (cfg.save_flash && cfg.flash_path && flash_dirty()) {
         if (flash_save(cfg.flash_path) == 0)
             LOGI("machine", "flash saved to %s", cfg.flash_path);

@@ -23,6 +23,7 @@
 #include "dev/timer.h"
 #include "dev/scc.h"
 #include "dev/ags_sysctl.h"
+#include "dev/ags_nvram.h"
 #include "machine.h"
 #include "host/console.h"
 
@@ -331,6 +332,7 @@ static void cmd_info(void)
     if (machine_platform() == PLATFORM_AGS) {
         scc_info(stdout);
         ags_sysctl_info(stdout);
+        ags_nvram_info(stdout);
     }
     flash_info(stdout);
     lance_info(stdout);
