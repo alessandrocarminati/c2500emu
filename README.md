@@ -27,6 +27,17 @@ hook refuses to publish Cisco images (`make check-ios` runs the same scan).
     ./c2500emu --rom IOS/BL.c2511.bin --cookie IOS/NVRAM.cookie.bin \
                --board 2501 --nvram my-nvram.bin --flash IOS/ios10.3.9.bin
 
+For an AGS/CSC, the Multibus layout has an SCC console, a 64 KB NVRAM card and a
+CSC-E Ethernet card fitted by default (register/buffer model only, no packet
+backend). `ags-nvram.bin` holds a configuration with Ethernet0 at
+`172.16.1.1/24`; use `--confreg 0x2104` to try network boot and fall back to the
+PROM1 system image:
+
+    cp ags-nvram.bin my-ags-nvram.bin
+    ./c2500emu --platform csc2 --rom software/ags/bl/bl.4.1-4.bin \
+               --ags-image software/ags/os/ags-iz-l-80-9.bin \
+               --nvram my-ags-nvram.bin --confreg 0x2104
+
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
 quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 `--telnet 2001` serves the console on `telnet 127.0.0.1 2001` (add

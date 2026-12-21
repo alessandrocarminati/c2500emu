@@ -156,7 +156,7 @@ static enum region_kind ags_classify(uint32_t a)
     if (a < 0x02000000u) return R_ROM;
     if (a < AGS_NVRAM_BASE) return R_FAULT;                 /* Multibus, no card */
     if (a < AGS_NVRAM_BASE + AGS_NVRAM_SIZE) return R_IO;   /* NVRAM card */
-    if (a < 0x02110000u) return R_FAULT;                    /* rest of Multibus */
+    if (a < 0x02110000u) return find_io(a) ? R_IO : R_FAULT; /* fitted cards only */
     if (a < 0x02130000u) return R_IO;
     if (a < 0x05000000u) return R_FAULT;
     return R_EMPTY_RO;

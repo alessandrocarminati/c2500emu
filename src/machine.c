@@ -23,6 +23,7 @@
 #include "dev/timer.h"
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
+#include "dev/ags_csce.h"
 #include "dev/scc.h"
 #include "host/console.h"
 #include "host/net.h"
@@ -91,6 +92,7 @@ void machine_reset_devices(void)
         flash_reset();
     } else {
         ags_sysctl_reset();
+        ags_csce_reset();
         scc_reset();
         timer_reset();
     }
@@ -241,13 +243,20 @@ static int init_ags_devices(void)
         LOGW("machine", "--flash/--save-flash ignored: the AGS has no flash "
              "(the system image comes from PROM1 or TFTP)");
     cfg.flash_path = NULL;
-    if (cfg.cookie_path || cfg.board || cfg.has_mac || cfg.has_serial_number ||
+    if (cfg.cookie_path || cfg.board || cfg.has_serial_number ||
         cfg.save_cookie)
         LOGW("machine", "cookie options ignored: the AGS has no configuration cookie");
     cfg.cookie_path = NULL;
     cfg.save_cookie = NULL;
-    if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1])
-        LOGW("machine", "--eth/--serial ignored: the AGS ports are Multibus cards");
+    if (cfg.eth[1] || cfg.serial[0] || cfg.serial[1])
+        LOGW("machine", "--eth1/--serial ignored: no such AGS card fitted");
+    if (cfg.eth[0] && strcmp(cfg.eth[0], "none")) {
+        LOGE("machine", "AGS CSC-E has no packet backend; use --eth0 none or omit --eth0");
+        return -1;
+    }
+    static const uint8_t default_mac[6] = { 0x02, 0, 0, 0, 0, 1 };
+    bus_add_io(ags_csce_region(cfg.has_mac ? cfg.mac : default_mac));
+    LOGI("machine", "CSC-E Ethernet0 at 02102000 (no packet backend)");
 
     ags_sysctl_init(cfg.confreg,
                     cfg.ags == AGS_CSC3 ? 1 : cfg.ags == AGS_CSC4 ? 2 : 0);
@@ -373,7 +382,7 @@ static int parse_port(const char *p, char *kind)
 int machine_set_link(const char *port, const char *spec)
 {
     if (cfg.platform == PLATFORM_AGS) {
-        LOGE("machine", "the AGS has no ports yet (Multibus cards)");
+        LOGE("machine", "AGS packet backends are not implemented");
         return -1;
     }
     char kind;
@@ -411,6 +420,10 @@ int machine_set_link(const char *port, const char *spec)
 
 void machine_links_info(FILE *fp)
 {
+    if (cfg.platform == PLATFORM_AGS) {
+        fputs("Ethernet0  CSC-E, not connected (no packet backend)\n", fp);
+        return;
+    }
     for (int i = 0; i < 2; i++)
         fprintf(fp, "Ethernet%d  %s\n", i, net_describe(nets[i]));
     for (int i = 0; i < 2; i++)
@@ -596,6 +609,8 @@ void machine_shutdown(void)
 
 void machine_state(state *s)
 {
+    if (cfg.platform == PLATFORM_AGS)
+        ags_csce_state(s);
     state_field(s, "cycles", &total_cycles, sizeof total_cycles);
     if (state_loading(s))
         idle_reset();

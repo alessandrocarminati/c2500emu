@@ -84,10 +84,11 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
-    # --confreg reaches the ROM through the inverted status register:
-    # confreg 0x2100 (diag=0) makes init run the full memory test, which the
-    # default confreg 0xffff skips
-    out=$($EMU --platform ags -q -r "$AGS_ROM" --confreg 0x2100 --max-cycles 50000000 \
+    # --confreg reaches the ROM through the status register, which holds
+    # the true confreg (the ROM inverts the halfword on read). The
+    # diag bit (15) gates the memory-test progress messages, so confreg 0xA100
+    # (diag=1) makes init print "Setting memory to all ones..."
+    out=$($EMU --platform ags -q -r "$AGS_ROM" --confreg 0xA100 --max-cycles 50000000 \
         --until "Setting memory to all ones" </dev/null 2>&1)
     rc=$?
     if [ $rc -eq 0 ]; then
@@ -100,14 +101,14 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
     fi
     # --ags-image maps a cdata system image at 0x01080000; the 8.0(9)
     # ROM's find_system probes that bank first, sees the 0xC0BE magic,
-    # uncompresses the image into RAM and reports the load. confreg 0x2100
-    # (bootfile 0) triggers the monitor's autoboot. The image is the
+    # uncompresses the image into RAM and reports the load. confreg 0x2101
+    # triggers the monitor's autoboot. The image is the
     # reconstructed odd EPROM half of the 8.0(9) GS2-S set (cdata archive,
     # compressed); the ROM's uncompress path is slow: the load report
     # appears after ~150M cycles.
     AGS_IMG=software/ags/os/ags-iz-l-80-9.bin
     if [ -e "$AGS_IMG" ]; then
-        out=$($EMU --platform ags -q -r "$AGS_ROM" --ags-image "$AGS_IMG" --confreg 0x2100 \
+        out=$($EMU --platform ags -q -r "$AGS_ROM" --ags-image "$AGS_IMG" --confreg 0x2101 \
             --max-cycles 300000000 --until "F1:" </dev/null 2>&1)
         rc=$?
         if [ $rc -eq 0 ]; then
@@ -115,6 +116,28 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
             pass=$((pass + 1))
         else
             echo "FAIL ags-image (exit $rc); last output:"
+            printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    fi
+    # The CSC-E Ethernet card is fitted by default. With an NVRAM
+    # configuration holding an interface address, Boot Load finds a usable
+    # interface, completes and clears its gate; network boot times out and the
+    # ROM falls back to the PROM1 image, which reaches the IOS prompt.
+    AGS_BOOT_ROM=software/ags/bl/bl.4.1-4.bin
+    AGS_NVRAM_SRC=ags-nvram.bin
+    if [ -e "$AGS_BOOT_ROM" ] && [ -e "$AGS_IMG" ] && [ -e "$AGS_NVRAM_SRC" ]; then
+        AGS_NVRAM="$TMPDIR_T/ags_boot_nvram.bin"
+        cp "$AGS_NVRAM_SRC" "$AGS_NVRAM"
+        out=$($EMU --platform csc2 -q -r "$AGS_BOOT_ROM" --ags-image "$AGS_IMG" \
+            --confreg 0x2104 --nvram "$AGS_NVRAM" --max-cycles 8000000000 \
+            --until "Press RETURN to get started!" </dev/null 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ]; then
+            echo "PASS ags-csce-boot"
+            pass=$((pass + 1))
+        else
+            echo "FAIL ags-csce-boot (exit $rc); last output:"
             printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
             fail=$((fail + 1))
         fi
