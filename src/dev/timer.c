@@ -24,6 +24,11 @@
  *
  * Kept from the original: a counter 2 value of 1 stops the periodic
  * interrupt (the boot ROM writes 1 when it is done with the timer).
+ *
+ * The counter-latch command (control word with the RW bits clear) freezes
+ * the selected counter's value for two byte reads; the IOS reads the residual
+ * and calibrates delays that way.
+ * Writing TCONTROL clears the pending 8254 interrupt.
  */
 #include "timer.h"
 #include "../intc.h"
@@ -36,6 +41,8 @@ static struct {
     bool     wd_armed;
     uint8_t  ctl8254;          /* AGS: 8254 control word */
     uint8_t  seq;              /* AGS: LSB/MSB transfer sequence */
+    bool     latched[3];       /* AGS: counter-latch command froze the value */
+    uint16_t latchval[3];      /* AGS: frozen count for latched reads */
     uint32_t cycles_per_tick;
     uint64_t last;             /* cycle stamp of the last update */
     uint64_t (*now)(void);
@@ -52,7 +59,7 @@ static void sync(void)
         return;
     t.last += ticks * t.cycles_per_tick;
 
-    /* counter 0: watchdog, one-shot (8254 mode 0), keeps counting after 0 */
+    /* counter 0: watchdog, one-shot (8254 mode 0), stops at 0 */
     if (t.wd_armed && ticks >= t.count[0]) {
         t.wd_armed = false;
         if (t.control & 0x40) {
@@ -65,7 +72,7 @@ static void sync(void)
             }
         }
     }
-    t.count[0] = (uint16_t)(t.count[0] - ticks);
+    t.count[0] = t.count[0] >= ticks ? (uint16_t)(t.count[0] - ticks) : 0;
 
     /* counter 1: free-running */
     t.count[1] = (uint16_t)(t.count[1] - ticks);
@@ -147,48 +154,53 @@ static void timer_write16(void *o, uint32_t off, uint16_t v)
  * the 4 ms rate generator whose wrap pulses the level 7 timer interrupt) and
  * counter 0 in mode 0 (reload 16000: the watchdog refresh() re-arms every
  * tick); TCONTROL's WE bit (0x40) enables the watchdog -- the same bit as
- * the 2500 control register above, so the state is shared. A read of
- * TCONTROL acknowledges the interrupt on the real chip; here the ack is
- * absorbed by the intc pulse model.
+ * the 2500 control register above, so the state is shared. Writing TCONTROL
+ * clears the pending 8254 interrupt (the boot ROM clears it with a write of
+ * 0, resuming the timer interrupts).
  *
  * The 4 ms tick reaches the CPU even while the SR masks level 7: musashi
  * treats a 0->7 IPL transition as an unmaskable exception, which is how the
  * AGS ROM's delay() works during early init (its refresh handler sits in the
  * level 7 autovector slot and reads TCONTROL to ack).
  *
- * Not modelled: BCD counting, the latch/read-back commands (reads return the
- * live count), the TCONTROL clock-source selects S1/S0 and G2 (counters run
- * at cycles_per_tick).
+ * Not modelled: BCD counting, the read-back command (SEL_READBACK), and the
+ * TCONTROL clock-source selects S1/S0 and G2 -- no AGS code path ever
+ * programs them, so the counters simply run at cycles_per_tick.
  */
 static uint8_t count_byte_read(int c)
 {
     uint8_t rw = (t.ctl8254 >> 4) & 3;
-    uint8_t v;
+    uint16_t v = t.latched[c] ? t.latchval[c] : t.count[c];
+    uint8_t b;
 
     switch (rw) {
-    case 1:  v = (uint8_t)t.count[c]; break;               /* LSB only */
-    case 2:  v = (uint8_t)(t.count[c] >> 8); break;        /* MSB only */
-    default: v = (uint8_t)((t.seq & 1) ? t.count[c] >> 8 : t.count[c]);
-             break;                                        /* LSB then MSB */
+    case 1:  b = (uint8_t)v; break;                           /* LSB only */
+    case 2:  b = (uint8_t)(v >> 8); break;                    /* MSB only */
+    default: b = (uint8_t)((t.seq & 1) ? v >> 8 : v);
+             break;                                           /* LSB then MSB */
     }
     t.seq++;
-    return v;
+    return b;
 }
 
 /* A completed 16-bit load: counter 0 arms the watchdog (mode 0 one-shot),
  * counter 2 in mode 2 becomes the rate generator that pulses the timer
- * interrupt; other counters just count down. */
+ * interrupt; other counters just count down. The rate generator's period is
+ * the value that was loaded -- sync() may advance the live count by the time
+ * that elapsed since the last sync, but the reload value is what was written
+ * (an 8254 reloads the initial value, not the current count). */
 static void counter_load(int c)
 {
+    uint16_t loaded = t.count[c];
     sync();
     if (c == 0) {
         t.wd_armed = true;
     } else if (c == 2) {
         if (((t.ctl8254 >> 1) & 7) == 2)
-            t.reload2 = t.count[2] ? t.count[2] : 0x10000u;
+            t.reload2 = loaded ? loaded : 0x10000u;
         else
             t.reload2 = 0;
-        LOGD("timer", "AGS counter 2 <- %u (reload2 %u)", t.count[2], t.reload2);
+        LOGD("timer", "AGS counter 2 <- %u (reload2 %u)", loaded, t.reload2);
     }
 }
 
@@ -246,11 +258,23 @@ static void ags_timer_write8(void *o, uint32_t off, uint8_t v)
         sync();
         t.ctl8254 = v;
         t.seq = 0;              /* a new control word restarts the sequence */
+        {
+            int c = (v >> 6) & 3;
+            if (((v >> 4) & 3) == 0 && c < 3) {
+                /* counter latch command: freeze the count for two reads */
+                t.latchval[c] = t.count[c];
+                t.latched[c] = true;
+            } else if (c < 3) {
+                t.latched[c] = false;
+            }
+        }
         LOGD("timer", "AGS 8254 control <- %02x", v);
         break;
     case 0x40:
         sync();
         t.control = v;
+        /* writing TCONTROL clears any existing IRQ from the 8254 */
+        intc_clear(IRQ_LEVEL_TIMER);
         LOGD("timer", "AGS TCONTROL <- %02x", v);
         break;
     default:
@@ -297,6 +321,8 @@ void timer_reset(void)
     t.reset_request = false;
     t.ctl8254 = 0;
     t.seq = 0;
+    for (int i = 0; i < 3; i++)
+        t.latched[i] = false;
     if (t.now)
         t.last = t.now();
 }
@@ -327,6 +353,8 @@ void timer_state(state *s)
     state_field(s, "timer_wd_armed", &t.wd_armed, sizeof t.wd_armed);
     state_field(s, "timer_8254ctl", &t.ctl8254, sizeof t.ctl8254);
     state_field(s, "timer_8254seq", &t.seq, sizeof t.seq);
+    state_field(s, "timer_latched", t.latched, sizeof t.latched);
+    state_field(s, "timer_latchval", t.latchval, sizeof t.latchval);
     state_field(s, "timer_last", &t.last, sizeof t.last);
 }
 
