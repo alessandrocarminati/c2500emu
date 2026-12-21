@@ -49,6 +49,7 @@ static const char help_text[] =
 "  r, regs               registers and next instruction\n"
 "  set REG VALUE         change a register (d0-d7 a0-a7 sp pc sr usp isp msp vbr ...)\n"
 "  x ADDR [LEN]          hex dump (default 64 bytes)\n"
+"  search START END HEX  find a byte pattern (hex string) in a range\n"
 "  dis, l [ADDR] [N]     disassemble (default: PC, 12 instructions)\n"
 "  bt                    backtrace through the A6 frame chain\n"
 "  hist [N]              last N executed instructions (default 16, max 64)\n"
@@ -161,6 +162,49 @@ static uint32_t hexdump(uint32_t a, uint32_t len)
         printf("  %s\n", ascii);
     }
     return a + len;
+}
+
+/* Scan [start, end) for a byte pattern given as a hex string (e.g.
+ * "0007b1c0"); print every address where it occurs. Memory-backed reads only
+ * (bus_peek8), so it is safe to point at I/O or holes. */
+static void cmd_search(int argc, char **argv)
+{
+    uint32_t start, end;
+    uint8_t pat[256];
+    int patlen = 0;
+
+    if (argc < 4 || !parse_expr(argv[1], &start) || !parse_expr(argv[2], &end)) {
+        printf("usage: search START END HEXBYTES\n");
+        return;
+    }
+    for (const char *p = argv[3]; *p && patlen < (int)sizeof pat; ) {
+        while (*p == ' ')
+            p++;
+        if (!*p)
+            break;
+        unsigned v;
+        if (sscanf(p, "%2x", &v) != 1)
+            break;
+        pat[patlen++] = (uint8_t)v;
+        p += 2;
+    }
+    if (!patlen || start + (uint32_t)patlen > end) {
+        printf("bad pattern or range\n");
+        return;
+    }
+    uint32_t hits = 0;
+    for (uint32_t a = start; a + (uint32_t)patlen <= end; a++) {
+        int i;
+        for (i = 0; i < patlen; i++) {
+            if (bus_peek8(a + i) != pat[i])
+                break;
+        }
+        if (i == patlen) {
+            printf("%08x\n", a);
+            hits++;
+        }
+    }
+    printf("%u hit%s in %08x..%08x\n", hits, hits == 1 ? "" : "s", start, end);
 }
 
 static void where(void)
@@ -449,6 +493,8 @@ enum stop_reason monitor_session(enum stop_reason why)
                 printf("usage: x ADDR [LEN]\n");
             else
                 next_x = hexdump(a, n);
+        } else if (!strcmp(c, "search")) {
+            cmd_search(argc, argv);
         } else if (!strcmp(c, "dis") || !strcmp(c, "l")) {
             n = 12;
             if (argc < 2)
