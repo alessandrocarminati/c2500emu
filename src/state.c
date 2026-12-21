@@ -63,7 +63,9 @@ void state_field(state *s, const char *tag, void *p, size_t len)
         s->error = true;
         return;
     }
-    if (s->mode == S_LOAD)
+    /* an empty record (len 0, e.g. the 2500's NULL iomem/rampar) has nothing
+     * to copy; memcpy's dst is nonnull, so skip it rather than pass NULL */
+    if (s->mode == S_LOAD && len)
         memcpy(p, data, len);
 }
 

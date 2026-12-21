@@ -4,6 +4,7 @@
 #include <string.h>
 #include "bus.h"
 #include "dev/flash.h"
+#include "dev/ags_sysctl.h"
 #include "state.h"
 
 #define MAX_IO 16
@@ -18,6 +19,8 @@ static uint32_t  rom_size;
 static uint8_t  *ags_image;       /* PROM1 system image (--ags-image) */
 static uint32_t  ags_image_size;
 static uint32_t  ags_image_base;  /* the variant's PROM1 bank it is mapped at */
+static uint8_t  *ram_par;         /* AGS main-memory parity: 1 bit per byte */
+static uint32_t  ram_par_size;    /* ram_par bytes = (ram_size + 7) / 8 */
 static io_region io[MAX_IO];
 static int       n_io;
 
@@ -37,13 +40,28 @@ void bus_init(uint32_t size, uint32_t iomem_size)
     ram_size  = size;
     ram_mask  = size - 1;
     ram_limit = MB(16);
+    if (platform == PLATFORM_AGS) {
+        ram_par_size = (size + 7) / 8;
+        ram_par = calloc(1, ram_par_size);
+        if (!ram_par) {
+            LOGE("bus", "out of memory allocating parity for %u bytes of RAM", size);
+            exit(1);
+        }
+        /* RAM starts zeroed and the control register resets to odd parity
+         * (ags_sysctl_reset), so every byte's parity bit is 1; that keeps
+         * reads consistent until the first write recomputes them. A software
+         * reset leaves RAM and the parity bits intact, as the hardware does,
+         * and --load-state restores the array alongside RAM (bus_state). */
+        memset(ram_par, 0xff, ram_par_size);
+    }
 }
 
 void bus_free(void)
 {
     free(ram);
     free(iomem);
-    ram = iomem = NULL;
+    free(ram_par);
+    ram = iomem = ram_par = NULL;
 }
 
 uint8_t *bus_ram(void)       { return ram; }
@@ -155,6 +173,46 @@ static enum region_kind classify(uint32_t a)
     return R_EMPTY_RO;
 }
 
+/* ---- AGS main-memory parity ---------------------------------------------
+ * One parity bit per RAM byte, generated on write and checked on read per
+ * AGS_CTL_EVENPAR (odd by default). ram_par is
+ * NULL on the 2500, which has no parity model; every hook below is gated on
+ * the platform, so the 2500 path is byte-for-byte unchanged. */
+static inline uint8_t par_read(uint32_t a)
+{
+    return (uint8_t)((ram_par[a >> 3] >> (a & 7)) & 1);
+}
+
+static inline void par_write(uint32_t a, uint8_t bit)
+{
+    if (bit)
+        ram_par[a >> 3] |= (uint8_t)(1u << (a & 7));
+    else
+        ram_par[a >> 3] &= (uint8_t)~(1u << (a & 7));
+}
+
+/* The parity bit a byte must carry under the current mode: even parity makes
+ * the byte's 1-count plus the bit even, odd parity makes it odd. */
+static inline uint8_t par_expected(uint8_t b, bool even)
+{
+    uint8_t ones = (uint8_t)__builtin_parity(b);
+    return even ? ones : (uint8_t)!ones;
+}
+
+/* Failing byte lanes (bit per lane, lane = address bits A1-A0) of a size-byte
+ * RAM read at addr, or 0 when parity is consistent. */
+static uint32_t ram_parity_check(uint32_t addr, int size)
+{
+    bool even = ags_sysctl_evenpar();
+    uint32_t bad = 0;
+    for (int i = 0; i < size; i++) {
+        uint32_t a = addr + (uint32_t)i;
+        if (par_read(a) != par_expected(ram[a & ram_mask], even))
+            bad |= 1u << (a & 3);
+    }
+    return bad;
+}
+
 static uint8_t mem_read8(enum region_kind k, uint32_t a)
 {
     switch (k) {
@@ -178,6 +236,15 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
     if (k == R_RAM && addr + size <= ram_limit) {
         const uint8_t *p = &ram[addr & ram_mask];
         if ((addr & ram_mask) + size <= ram_size) {
+            if (platform == PLATFORM_AGS) {
+                uint32_t lanes = ram_parity_check(addr, size);
+                if (lanes) {
+                    ags_sysctl_parity_error(lanes);
+                    f->faulted = true;
+                    f->addr = addr;
+                    return 0;
+                }
+            }
             switch (size) {
             case 1: return p[0];
             case 2: return be16(p);
@@ -224,6 +291,15 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
             f->addr = a;
             return 0;
         }
+        if (ki == R_RAM && platform == PLATFORM_AGS) {
+            uint32_t lanes = ram_parity_check(a, 1);
+            if (lanes) {
+                ags_sysctl_parity_error(lanes);
+                f->faulted = true;
+                f->addr = a;
+                return 0;
+            }
+        }
         v = v << 8 | mem_read8(ki, a);
     }
     return v;
@@ -234,7 +310,8 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
     enum region_kind k = classify(addr);
 
     switch (k) {
-    case R_RAM:
+    case R_RAM: {
+        bool even = platform == PLATFORM_AGS && ags_sysctl_evenpar();
         for (int i = 0; i < size; i++) {
             uint32_t a = addr + (uint32_t)i;
             if (a >= ram_limit) {
@@ -242,9 +319,13 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
                 f->addr = a;
                 return;
             }
-            ram[a & ram_mask] = (uint8_t)(val >> (8 * (size - 1 - i)));
+            uint8_t b = (uint8_t)(val >> (8 * (size - 1 - i)));
+            ram[a & ram_mask] = b;
+            if (platform == PLATFORM_AGS)
+                par_write(a, par_expected(b, even));
         }
         return;
+    }
     case R_FAULT:
         f->faulted = true;
         f->addr = addr;
@@ -326,4 +407,5 @@ void bus_state(state *s)
     state_field(s, "ram", ram, ram_size);
     state_field(s, "ram_limit", &ram_limit, sizeof ram_limit);
     state_field(s, "iomem", iomem, iomem ? iomem_mask + 1 : 0);
+    state_field(s, "rampar", ram_par, ram_par ? ram_par_size : 0);
 }

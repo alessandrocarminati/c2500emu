@@ -102,9 +102,10 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
     # ROM's find_system probes that bank first, sees the 0xC0BE magic,
     # uncompresses the image into RAM and reports the load. confreg 0x2100
     # (bootfile 0) triggers the monitor's autoboot. The image is the
-    # uncompressed half of a reconstructed 8.0(9) GS2-S EPROM set. The ROM's
-    # uncompress path is slow: the load report appears after ~150M cycles.
-    AGS_IMG=software/Cisco-GS2-S-8.0_9/odd.bin
+    # reconstructed odd EPROM half of the 8.0(9) GS2-S set (cdata archive,
+    # compressed); the ROM's uncompress path is slow: the load report
+    # appears after ~150M cycles.
+    AGS_IMG=software/ags/os/ags-iz-l-80-9.bin
     if [ -e "$AGS_IMG" ]; then
         out=$($EMU --platform ags -q -r "$AGS_ROM" --ags-image "$AGS_IMG" --confreg 0x2100 \
             --max-cycles 300000000 --until "F1:" </dev/null 2>&1)
@@ -129,6 +130,39 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         pass=$((pass + 1))
     else
         echo "FAIL ags-csc4-banner (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+    # AGS memory parity, driven through the debug monitor: reproduce
+    # the ROM self-test 'P' sequence. Write 0x55 to 0x2100 under even parity,
+    # switch the control register to odd, read it back -- the stored parity
+    # disagrees, so the read bus-errors and latches AGS_CTL_PARITY plus the
+    # failing byte's AGS_CTL_PARITY0 lane bit (0x8800) in the control register. The
+    # injected handler (bus-error vector 0x008 -> 0x2300) reads the control
+    # register twice: D2 = the snapshot (0x8800, set), D3 = 0 (the read
+    # cleared the status bits). Encodings:
+    # movea.l #$2110000,A0 = 207c 0211 0000; move.w (A0),D2 = 3410;
+    # move.w (A0),D3 = 3610; bra self = 60fe; move.b (A0),D0 = 1010.
+    out=$(printf '%s\n' \
+        'poke 0x2300 0x207c w' 'poke 0x2302 0x0211 w' 'poke 0x2304 0x0000 w' \
+        'poke 0x2306 0x3410 w' 'poke 0x2308 0x3610 w' 'poke 0x230a 0x60fe w' \
+        'poke 0x008 0x00002300 l' 'poke 0x2200 0x1010 w' \
+        'poke 0x02110000 0x0008 w' 'poke 0x2100 0x55 b' \
+        'poke 0x02110000 0x0000 w' \
+        'set a0 0x2100' 'set pc 0x2200' 'b 230a' 'c' 'r' 'q' |
+        $EMU --platform ags -d -v -r "$AGS_ROM" --max-cycles 100000 2>&1)
+    parity_fail=0
+    for pat in "parity error lanes 1 -> control 8800" \
+               "bus error: read8 00002100" \
+               "breakpoint at 0000230a" \
+               "D2=00008800" "D3=00000000"; do
+        printf '%s\n' "$out" | grep -q -- "$pat" || parity_fail=1
+    done
+    if [ $parity_fail -eq 0 ]; then
+        echo "PASS ags-parity"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-parity; last output:"
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi

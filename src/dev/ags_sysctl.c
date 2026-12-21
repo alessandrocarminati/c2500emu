@@ -4,14 +4,18 @@
  *
  * Control: the 8.0(9) ROM read-modify-writes the whole word early in init
  * (disassembly: ori.w #$16 sets RUNLAMP|LAMP|MBRESET, andi.w #$fffd clears
- * MBRESET) and reads it back for the parity snapshot. Modelled as
- * a stored word: reads return what was written, so the RMWs are exact. The
- * status bits (PARITY, SLAVEPAR, MBCOL, MBTO, LOCTO, PARITY0-3) read back as
- * written; the parity model will drive them. The AGS_CTL_BOOT bit: a later
- * IOS clears it but the running 8.0(9) ROM never needs the 0x0X->0x1X
- * boot-state remap modelled -- it boots from vectors loaded straight out of
- * the ROM image (as for the 2500) with zero bus errors (verified:
- * --platform ags reaches the monitor prompt).
+ * MBRESET) and reads it back for the parity snapshot. The writable
+ * bits round-trip exactly through those RMWs. The eight hardware status bits
+ * (PARITY0-3, PARITY, MBCOL, MBTO, LOCTO) are set only by error events, and a
+ * read returns them and then clears them (the hardware clears all eight bits
+ * after a snapshot read); writes ignore them. The parity bits are driven from
+ * the bus RAM path (ags_sysctl_parity_error); the Multibus sources (MBCOL/
+ * MBTO/LOCTO) come with the Multibus cards. SLAVEPAR stays software-writable
+ * until a model needs it. The AGS_CTL_BOOT bit: a later IOS clears it but the
+ * running 8.0(9) ROM never needs the 0x0X->0x1X boot-state remap modelled --
+ * it boots from vectors loaded straight out of the ROM image (as for the
+ * 2500) with zero bus errors (verified: --platform ags reaches the monitor
+ * prompt).
  *
  * MBLBASE/MBMBASE/MBSIZE (0x02110040/80/C0): the ROM zeroes them (no cards
  * fitted); stored and read back. The Multibus decoding that uses them comes
@@ -56,7 +60,13 @@ static uint16_t ctl_read16(void *o, uint32_t off)
 {
     (void)o;
     switch (off) {
-    case 0x00: return s.control;
+    case 0x00: {
+        /* the bus-error handler's snapshot: return the status bits, then the
+         * hardware clears them */
+        uint16_t v = s.control;
+        s.control = (uint16_t)(s.control & (uint16_t)~AGS_CTL_STATUS);
+        return v;
+    }
     case 0x40: return s.mblbase;
     case 0x80: return s.mmbase;
     case 0xc0: return s.mbsize;
@@ -69,8 +79,10 @@ static void ctl_write16(void *o, uint32_t off, uint16_t v)
     (void)o;
     switch (off) {
     case 0x00:
-        s.control = v;
-        LOGD("ags", "CONTROL <- %04x", v);
+        /* writable bits only; the status bits are hardware-owned */
+        s.control = (uint16_t)((s.control & AGS_CTL_STATUS) |
+                               (v & (uint16_t)~AGS_CTL_STATUS));
+        LOGD("ags", "CONTROL <- %04x (now %04x)", v, s.control);
         break;
     case 0x40: s.mblbase = v; LOGD("ags", "MBLBASE <- %04x", v); break;
     case 0x80: s.mmbase = v;  LOGD("ags", "MBMBASE <- %04x", v); break;
@@ -95,6 +107,21 @@ static void status_write16(void *o, uint32_t off, uint16_t v)
         s.status1 = v;
         LOGD("ags", "status1 <- %04x", v);
     }
+}
+
+bool ags_sysctl_evenpar(void)
+{
+    return (s.control & AGS_CTL_EVENPAR) != 0;
+}
+
+void ags_sysctl_parity_error(uint32_t lane_mask)
+{
+    uint16_t bits = AGS_CTL_PARITY;
+    for (int i = 0; i < 4; i++)
+        if (lane_mask & (1u << i))
+            bits |= (uint16_t)(0x8000u >> i);   /* PARITY0-3: lane i */
+    s.control |= bits;
+    LOGD("ags", "parity error lanes %x -> control %04x", lane_mask, s.control);
 }
 
 static const io_region ctl_region = {
