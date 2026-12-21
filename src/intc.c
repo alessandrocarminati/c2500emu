@@ -6,6 +6,7 @@
 
 static uint32_t lines[8];     /* asserted level sources, bit per irq_source */
 static uint32_t pulses[8];    /* latched pulse requests per level */
+static intc_vector_fn vector_providers[8];   /* vectored sources, per level */
 
 static void update_cpu(void)
 {
@@ -44,6 +45,23 @@ void intc_pulse(int level)
     update_cpu();
 }
 
+void intc_clear(int level)
+{
+    if (level <= 0 || level >= 8)
+        return;
+    if (pulses[level]) {
+        pulses[level] = 0;
+        update_cpu();
+    }
+}
+
+void intc_set_vector_provider(int level, intc_vector_fn fn)
+{
+    if (level < 0 || level >= 8)
+        return;
+    vector_providers[level] = fn;
+}
+
 /* Called by Musashi while it takes an interrupt. */
 int c2500_int_ack(int level)
 {
@@ -52,6 +70,11 @@ int c2500_int_ack(int level)
     if (level > 0 && level < 8 && pulses[level]) {
         pulses[level] = 0;
         update_cpu();
+    }
+    if (level > 0 && level < 8 && vector_providers[level]) {
+        unsigned int v = vector_providers[level]();
+        if (v != 0 && v <= 255)
+            return (int)v;
     }
     return M68K_INT_ACK_AUTOVECTOR;
 }
