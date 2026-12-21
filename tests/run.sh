@@ -121,17 +121,17 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         fi
     fi
     # The CSC-E Ethernet card is declared with --card (the AGS fits
-    # only declared cards). With an NVRAM configuration holding an interface
-    # address, Boot Load finds a usable interface, completes and clears its
-    # gate; network boot times out and the ROM falls back to the PROM1 image,
-    # which reaches the IOS prompt.
+    # only declared cards); its --ethernet option also fits the card. With an
+    # NVRAM configuration holding an interface address, Boot Load finds a
+    # usable interface, completes and clears its gate; network boot times out
+    # and the ROM falls back to the PROM1 image, which reaches the IOS prompt.
     AGS_BOOT_ROM=software/ags/bl/bl.4.1-4.bin
     AGS_NVRAM_SRC=ags-nvram.bin
     if [ -e "$AGS_BOOT_ROM" ] && [ -e "$AGS_IMG" ] && [ -e "$AGS_NVRAM_SRC" ]; then
         AGS_NVRAM="$TMPDIR_T/ags_boot_nvram.bin"
         cp "$AGS_NVRAM_SRC" "$AGS_NVRAM"
         out=$($EMU --platform csc2 -q -r "$AGS_BOOT_ROM" --ags-image "$AGS_IMG" \
-            --card nvram@0 --card csc-e@0 --ethernet csc-e@0/0=none \
+            --card nvram@0 --ethernet csc-e@0/0=none \
             --confreg 0x2104 --nvram "$AGS_NVRAM" --max-cycles 8000000000 \
             --until "Press RETURN to get started!" </dev/null 2>&1)
         rc=$?
@@ -244,7 +244,7 @@ if [ -e "$AGS_ROM" ]; then
     cli_bad --platform ags --card csc-e@0 --card csc-e@0       # duplicate card
     cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/1=none   # no such port
     cli_bad --platform ags --card csc-e@0 --serial csc-e@0/0=none     # wrong port type
-    cli_bad --platform ags --ethernet csc-e@0/0=none                 # card not declared
+    cli_bad --platform ags --ethernet 0/0=none                         # model required
     cli_bad --platform ags --card csc-e@0 --nvram "$TMPDIR_T/cli-nvram.bin"  # --nvram without nvram@0
     cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/0=none \
         --ethernet csc-e@0/0=none                               # duplicate port
@@ -262,6 +262,9 @@ if [ -e "$AGS_ROM" ]; then
     cli_bad --platform c2500 --card csc-e@0                        # AGS-only option
     cli_bad --platform c2500 --mac csc-e@0/0=02:00:00:00:00:02     # qualified --mac
     cli_good --platform ags --card nvram@0 --card csc-e@0 --ethernet csc-e@0/0=none
+    cli_good --platform ags --card nvram@0 --ethernet csc-e@0/0=none   # selector fits the card
+    cli_good --platform ags --ethernet csc-e@0/0=none                  # ... or --mac
+    cli_good --platform ags --mac csc-e@0/0=02:00:00:00:00:05
     cli_good --platform ags --ethernet csc-e@0/0=none --card csc-e@0   # order irrelevant
     cli_good --platform ags --card CSC-E@0                         # names case-insensitive
     cli_good --platform ags --card csc-e@3 --mac csc-e@3/0=02:00:00:00:03:07

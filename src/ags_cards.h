@@ -1,8 +1,9 @@
-/* AGS Multibus card cage: the cards are declared explicitly on the command
- * line (--card MODEL@SLOT, --ethernet/--serial/--mac MODEL@SLOT/PORT[=SPEC])
- * and only the declared ones are fitted. The 2500's ports are fixed and do
- * not use this. Model table and slot ranges follow the Multibus assignment:
- * CSC-E Ethernet occupies the five 3COM slots 0-4 of the I/O window (offsets
+/* AGS Multibus card cage: cards are fitted explicitly on the command line --
+ * --card MODEL@SLOT fits one, and the port options (--ethernet/--serial/--mac
+ * MODEL@SLOT/PORT[=SPEC]) fit the card they name if it is not already fitted.
+ * Only fitted cards are wired. The 2500's ports are fixed and do not use
+ * this. Model table and slot ranges follow the Multibus assignment: CSC-E
+ * Ethernet occupies the five 3COM slots 0-4 of the I/O window (offsets
  * 0x2000-0xA000, absolute 0x02102000 + slot*0x2000), the NVRAM card the
  * single NVRAM slot of the memory window (0x020B0000). */
 #ifndef C2500_AGS_CARDS_H
@@ -51,19 +52,20 @@ int ags_parse_port_sel(const char *sel, char *out_model, size_t modelsz,
  * 00:00:0c:38:89:7e or 00-00-0c-38-89-7e. 0 on success. */
 int ags_parse_mac(const char *s, uint8_t mac[6]);
 
-/* --card MODEL@SLOT: declare a card. Rejects unknown models, slots outside
- * the model's range, duplicates and a full cage. 0 on success, -1 (message on
+/* --card MODEL@SLOT: fit a card. Rejects unknown models, slots outside the
+ * model's range, duplicates and a full cage. 0 on success, -1 (message on
  * stderr) otherwise. */
 int ags_declare_card(ags_hw *hw, const char *sel);
 
-/* --ethernet/--serial MODEL@SLOT/PORT[=SPEC]: configure a port of an already
- * declared card. An omitted =SPEC means backend none. 0 on success, -1 (with
- * a message) on an undeclared card, an unknown port, a wrong port type or a
- * duplicate. */
+/* --ethernet/--serial MODEL@SLOT/PORT[=SPEC]: configure a port, fitting the
+ * card it names if not already fitted. An omitted =SPEC means backend none.
+ * 0 on success, -1 (with a message) on an unknown model, a bad slot, an
+ * unknown port, a wrong port type or a duplicate. */
 int ags_declare_port(ags_hw *hw, const char *sel, enum ags_port_kind kind);
 
-/* --mac MODEL@SLOT/PORT=ADDR: set the MAC of an Ethernet port of an already
- * declared card. 0 on success, -1 (with a message) otherwise. */
+/* --mac MODEL@SLOT/PORT=ADDR: set the MAC of an Ethernet port, fitting the
+ * card it names if not already fitted. 0 on success, -1 (with a message)
+ * otherwise. */
 int ags_declare_mac(ags_hw *hw, const char *sel);
 
 /* Final check of the whole cage against the model table and the option

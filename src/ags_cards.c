@@ -141,6 +141,36 @@ int ags_parse_mac(const char *s, uint8_t mac[6])
 
 /* ---- declarations ------------------------------------------------------------ */
 
+/* Fit a card of `model` in `slot` unless it is already fitted; return it, or
+ * NULL with a message (unknown model, slot outside the model's range, cage
+ * full). `opt` names the option for the messages. */
+static ags_card *ags_card_fit(ags_hw *hw, const char *model, unsigned slot,
+                              const char *opt)
+{
+    ags_card *c = ags_card_find(hw, model, slot);
+    if (c)
+        return c;
+    const struct ags_model *m = ags_model_find(model);
+    if (!m) {
+        fprintf(stderr, "%s: unknown model '%s' (csc-e, nvram)\n", opt, model);
+        return NULL;
+    }
+    if (slot >= (unsigned)m->n_slots) {
+        fprintf(stderr, "%s: %s has %d slot%s (0-%d), got %u\n", opt, m->name,
+                m->n_slots, m->n_slots == 1 ? "" : "s", m->n_slots - 1, slot);
+        return NULL;
+    }
+    if (hw->n_cards == AGS_CARDS_MAX) {
+        fprintf(stderr, "%s: too many cards (at most %d)\n", opt, AGS_CARDS_MAX);
+        return NULL;
+    }
+    c = &hw->cards[hw->n_cards++];
+    memset(c, 0, sizeof *c);
+    c->model = m->name;
+    c->slot = (int)slot;
+    return c;
+}
+
 int ags_declare_card(ags_hw *hw, const char *sel)
 {
     char model[32];
@@ -151,33 +181,15 @@ int ags_declare_card(ags_hw *hw, const char *sel)
                 sel);
         return -1;
     }
-    const struct ags_model *m = ags_model_find(model);
-    if (!m) {
-        fprintf(stderr, "--card: unknown model '%s' (csc-e, nvram)\n", model);
-        return -1;
-    }
-    if (slot >= (unsigned)m->n_slots) {
-        fprintf(stderr, "--card: %s has %d slot%s (0-%d), got %u\n", m->name,
-                m->n_slots, m->n_slots == 1 ? "" : "s", m->n_slots - 1, slot);
-        return -1;
-    }
     if (ags_card_find(hw, model, slot)) {
-        fprintf(stderr, "--card: %s@%u is already declared\n", m->name, slot);
+        fprintf(stderr, "--card: %s@%u is already declared\n", model, slot);
         return -1;
     }
-    if (hw->n_cards == AGS_CARDS_MAX) {
-        fprintf(stderr, "--card: too many cards (at most %d)\n", AGS_CARDS_MAX);
-        return -1;
-    }
-    ags_card *c = &hw->cards[hw->n_cards++];
-    memset(c, 0, sizeof *c);
-    c->model = m->name;
-    c->slot = (int)slot;
-    return 0;
+    return ags_card_fit(hw, model, slot, "--card") ? 0 : -1;
 }
 
-/* The card a port selector names must have been declared with --card first
- * (the options are order-independent: main.c declares all cards first). */
+/* A port selector fits its card if it is not already fitted (main.c declares
+ * the --card ones first, so the option order does not matter). */
 int ags_declare_port(ags_hw *hw, const char *sel, enum ags_port_kind kind)
 {
     char model[32];
@@ -191,11 +203,10 @@ int ags_declare_port(ags_hw *hw, const char *sel, enum ags_port_kind kind)
         return -1;
     }
     ags_card *c = ags_card_find(hw, model, slot);
-    if (!c) {
-        fprintf(stderr, "%s: card '%s@%u' is not declared: add --card %s@%u "
-                "first\n", opt, model, slot, model, slot);
+    if (!c)
+        c = ags_card_fit(hw, model, slot, opt);
+    if (!c)
         return -1;
-    }
     const struct ags_model *m = ags_model_find(c->model);
     if (!m)
         return -1;
@@ -236,11 +247,10 @@ int ags_declare_mac(ags_hw *hw, const char *sel)
         return -1;
     }
     ags_card *c = ags_card_find(hw, model, slot);
-    if (!c) {
-        fprintf(stderr, "--mac: card '%s@%u' is not declared: add --card "
-                "%s@%u first\n", model, slot, model, slot);
+    if (!c)
+        c = ags_card_fit(hw, model, slot, "--mac");
+    if (!c)
         return -1;
-    }
     const struct ags_model *m = ags_model_find(c->model);
     if (!m)
         return -1;

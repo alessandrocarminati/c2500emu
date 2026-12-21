@@ -28,17 +28,16 @@ hook refuses to publish Cisco images (`make check-ios` runs the same scan).
                --board 2501 --nvram my-nvram.bin --flash IOS/ios10.3.9.bin
 
 For an AGS/CSC, the Multibus layout has an SCC console, and the cards are
-declared explicitly with `--card` (only the declared ones are fitted): the
-64 KB NVRAM card (`nvram@0`) and a CSC-E Ethernet card (`csc-e@0`..`csc-e@4`,
-register/buffer model only, no packet backend; the port backend is set with
-`--ethernet csc-e@N/0=none`). `ags-nvram.bin` holds a configuration with
-Ethernet0 at `172.16.1.1/24`; use `--confreg 0x2104` to try network boot and
-fall back to the PROM1 system image:
+declared explicitly (only the declared ones are fitted): the 64 KB NVRAM card
+needs `--card nvram@0`; a CSC-E Ethernet card (`csc-e@0`..`csc-e@4`, register/
+buffer model only, no packet backend) is fitted by its `--ethernet` option.
+`ags-nvram.bin` holds a configuration with Ethernet0 at `172.16.1.1/24`; use
+`--confreg 0x2104` to try network boot and fall back to the PROM1 system image:
 
     cp ags-nvram.bin my-ags-nvram.bin
     ./c2500emu --platform csc2 --rom software/ags/bl/bl.4.1-4.bin \
                --ags-image software/ags/os/ags-iz-l-80-9.bin \
-               --card nvram@0 --card csc-e@0 --ethernet csc-e@0/0=none \
+               --card nvram@0 --ethernet csc-e@0/0=none \
                --nvram my-ags-nvram.bin --confreg 0x2104
 
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
