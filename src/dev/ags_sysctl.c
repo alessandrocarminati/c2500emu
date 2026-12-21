@@ -102,7 +102,7 @@ static void status_write16(void *o, uint32_t off, uint16_t v)
     (void)o;
     if (off == 0) {
         s.config = v;
-        LOGD("ags", "status config <- %04x (confreg %04x)", v, (uint16_t)~v);
+        LOGD("ags", "status config <- %04x", v);
     } else {
         s.status1 = v;
         LOGD("ags", "status1 <- %04x", v);
@@ -147,7 +147,7 @@ void ags_sysctl_reset(void)
 
 void ags_sysctl_init(int confreg, uint8_t version)
 {
-    s.confinit = confreg >= 0 ? (uint16_t)~(uint16_t)confreg : 0;
+    s.confinit = confreg >= 0 ? (uint16_t)confreg : 0;
     /* version sits at status1 bits 2-1
      * (unverified -- the 8.0(9) ROM never reads the halfword); 1 = CSC3,
      * 2 = CSC4, else 0 (CSC1/CSC2). */
@@ -159,8 +159,7 @@ void ags_sysctl_info(FILE *fp)
 {
     fprintf(fp, "ags sysctl: control=%04x mblbase=%04x mbmbase=%04x mbsize=%04x\n",
             s.control, s.mblbase, s.mmbase, s.mbsize);
-    fprintf(fp, "ags status: config=%04x (confreg %04x) status1=%04x\n",
-            s.config, (uint16_t)~s.config, s.status1);
+    fprintf(fp, "ags status: config=%04x status1=%04x\n", s.config, s.status1);
 }
 
 void ags_sysctl_state(state *s2)
