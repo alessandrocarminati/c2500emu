@@ -536,6 +536,30 @@ if [ -e "$AGS_ROM" ]; then
         echo "FAIL ags-card-cli (see above)"
         fail=$((fail + 1))
     fi
+    # The monitor link command changes a fitted AGS card's cable while
+    # the machine runs; a successful link prints the port list. A slot that is
+    # not fitted, a port name the card does not have, and tap: are all refused.
+    link_fail=0
+    out=$(printf 'link csc-mci@0/s1 udp:0:127.0.0.1:9\nlink csc-mci@0/s1 none\nlink csc-mci@5/s0 none\nlink csc-mci@0/eth none\nlink csc-e@0/eth tap:x\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --max-cycles 100000 \
+            --card csc-mci@0 --card csc-e@0 2>&1)
+    printf '%s\n' "$out" | grep -q 'csc-mci@0/s1.*CSC-MCI: udp' ||
+        { echo "  ags-link: udp backend not shown for csc-mci@0/s1"; link_fail=1; }
+    printf '%s\n' "$out" | grep -q 'csc-mci@0/s1.*CSC-MCI: not connected' ||
+        { echo "  ags-link: none backend not shown for csc-mci@0/s1"; link_fail=1; }
+    printf '%s\n' "$out" | grep -q "no such port 'csc-mci@5/s0'" ||
+        { echo "  ags-link: unfitted slot not refused"; link_fail=1; }
+    printf '%s\n' "$out" | grep -q "no such port 'csc-mci@0/eth'" ||
+        { echo "  ags-link: wrong port name not refused"; link_fail=1; }
+    printf '%s\n' "$out" | grep -q 'not tap:' ||
+        { echo "  ags-link: tap: not refused"; link_fail=1; }
+    if [ $link_fail -eq 0 ]; then
+        echo "PASS ags-link"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-link (see above)"
+        fail=$((fail + 1))
+    fi
     # --card MODEL[@SLOT][,KEY=VALUE]... fits a card and configures it in
     # one option. SLOT may be omitted, taking the lowest free slot of that
     # model; each KEY=VALUE part sets a port's backend (a port name: eth for

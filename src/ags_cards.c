@@ -68,6 +68,37 @@ const char *ags_port_name(const ags_card *card, int port)
     return m->port_names[port];
 }
 
+/* Find the port of a fitted card named MODEL@SLOT/NAME, NAME being one of the
+ * port names --card uses (eth, s0, s1). *port receives the port index and the
+ * card is returned, or NULL when the selector is malformed, the card is not
+ * fitted, or NAME is not one of the card's ports. The nvram card has no ports,
+ * so it never matches. */
+ags_card *ags_find_port(ags_hw *hw, const char *sel, int *port)
+{
+    char sel_copy[64];
+    snprintf(sel_copy, sizeof sel_copy, "%s", sel);
+    char *slash = strchr(sel_copy, '/');
+    if (!slash)
+        return NULL;
+    *slash = '\0';
+    const char *name = slash + 1;
+    char model[32];
+    unsigned slot;
+    if (ags_parse_card_sel(sel_copy, model, sizeof model, &slot) != 0)
+        return NULL;
+    ags_card *c = ags_card_find(hw, model, slot);
+    if (!c)
+        return NULL;
+    for (int i = 0; i < ags_card_n_ports(c); i++) {
+        const char *pn = ags_port_name(c, i);
+        if (pn && !strcmp(pn, name)) {
+            *port = i;
+            return c;
+        }
+    }
+    return NULL;
+}
+
 /* ---- selectors ------------------------------------------------------------- */
 
 /* Copy the model name (up to '@') into buf, lowercased (ASCII); -1 when empty

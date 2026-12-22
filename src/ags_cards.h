@@ -78,4 +78,10 @@ int ags_card_n_ports(const ags_card *card);
  * when the model is unknown or `port` is out of range. */
 const char *ags_port_name(const ags_card *card, int port);
 
+/* Find the port of a fitted card named MODEL@SLOT/NAME (NAME as --card spells
+ * it: eth, s0, s1); *port receives the port index and the card is returned, or
+ * NULL when the selector is malformed, the card is not fitted or NAME is not
+ * one of the card's ports. */
+ags_card *ags_find_port(ags_hw *hw, const char *sel, int *port);
+
 #endif

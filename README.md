@@ -240,8 +240,10 @@ terminal) enters a gdb-like monitor:
     (c2500) link                list the ports and their cables
     (c2500) link eth0 tap:tap0  plug, swap or unplug (none) a cable, then "c"
 
-`help` lists everything; an empty line repeats step/next/x/dis. Memory views
-never touch device registers (they read as `ff`).
+`help` lists everything; an empty line repeats step/next/x/dis. On an AGS the
+ports are `MODEL@SLOT/NAME`: `link csc-e@0/eth udp:5000:127.0.0.1:5001` plugs
+a cable (card ports take `none` or `udp:`, not `tap:`). Memory views never
+touch device registers (they read as `ff`).
 
 Non-interactive helpers: `--break ADDR` (stop and report), `--watch
 ADDR[:LEN]` (log accesses with the PC), `--trace FILE`, and `--disasm` /

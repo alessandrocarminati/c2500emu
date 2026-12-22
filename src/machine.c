@@ -455,8 +455,36 @@ static int parse_port(const char *p, char *kind)
 int machine_set_link(const char *port, const char *spec)
 {
     if (cfg.platform == PLATFORM_AGS) {
-        LOGE("machine", "AGS packet backends are not implemented");
-        return -1;
+        int pidx = -1;
+        ags_card *card = ags_find_port(&cfg.ags, port, &pidx);
+        if (!card) {
+            LOGE("machine", "no such port '%s' (use MODEL@SLOT/NAME)", port);
+            return -1;
+        }
+        if (!strncmp(spec, "tap:", 4)) {
+            LOGE("machine", "AGS card ports carry framed data: use none or "
+                 "udp:, not tap:");
+            return -1;
+        }
+        netdev *n = net_open(spec);      /* open first: keep the old one on error */
+        if (!n)
+            return -1;
+        /* Attach before freeing the old backend: ags_mci_attach reads the
+         * card's current netdev to report a carrier change, and machine.c's
+         * mci_nets/csce_nets entry and the card's own reference are the same
+         * pointer, so closing it first would dangle inside the attach. */
+        if (!strcmp(card->model, "csc-e")) {
+            ags_csce_attach(card->slot, n);
+            net_close(csce_nets[card->slot]);
+            csce_nets[card->slot] = n;
+        } else {
+            ags_mci_attach(card->slot, pidx, n);
+            net_close(mci_nets[card->slot][pidx]);
+            mci_nets[card->slot][pidx] = n;
+        }
+        LOGI("machine", "%s@%d/%s: %s", card->model, card->slot,
+             ags_port_name(card, pidx), net_describe(n));
+        return 0;
     }
     char kind;
     int u = parse_port(port, &kind);
