@@ -37,15 +37,17 @@ def port_pair(kind):
         return first.getsockname()[1], second.getsockname()[1]
 
 
-def ags_nvram():
+def ags_nvram(host="AGSTEST", eth_ip="172.16.1.1"):
     # Version-1 nvtype layout with Multibus pointers. Address unused Serial1 too,
-    # so GS 8.0(9) does not stop at its address-bootstrap prompt.
+    # so GS 8.0(9) does not stop at its address-bootstrap prompt. The defaults
+    # reproduce this exact image; ags_etherpair passes its own host and address.
     text = (
-        "!\nhostname AGSTEST\n"
-        "interface Ethernet 0\n ip address 172.16.1.1 255.255.255.0\n"
+        "!\nhostname %s\n"
+        "interface Ethernet 0\n ip address %s 255.255.255.0\n"
         "interface Serial 0\n ip address 10.2.2.2 255.255.255.0\n no shutdown\n"
         "interface Serial 1\n ip address 10.3.3.2 255.255.255.0\n shutdown\nend\n"
-    ).encode("ascii")
+    ) % (host, eth_ip)
+    text = text.encode("ascii")
     address = 0x020B0000 + 20
     data = bytearray(65536)
     struct.pack_into(">HHHHIII", data, 0, 0xABCD, 1, 0, 0x0800,
