@@ -283,7 +283,7 @@ def main():
     proc = subprocess.Popen(
         [emu, "-q", "--platform", "csc2", "-r", ags_rom, "--ags-image", ags_img,
          "--confreg", "0x2101", "--card", "nvram@0", "--card", "csc-mci@0",
-         "--card", "csc-e@0", "--ethernet", "csc-e@0/0=udp:%d:127.0.0.1:%d" % (uemu, upeer),
+         "--card", "csc-e@0,eth=udp:%d:127.0.0.1:%d" % (uemu, upeer),
          "--nvram", nvram, "--telnet", str(tport), "--telnet-wait"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL)

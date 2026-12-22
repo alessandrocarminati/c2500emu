@@ -163,8 +163,8 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
             fail=$((fail + 1))
         fi
     fi
-    # The CSC-E Ethernet card is declared with --card (the AGS fits
-    # only declared cards); its --ethernet option also fits the card. With an
+    # The CSC-E Ethernet card is declared and configured with --card
+    # (the AGS fits only declared cards). With an
     # NVRAM configuration holding an interface address, Boot Load finds a
     # usable interface, completes and clears its gate; network boot times out
     # and the ROM falls back to the PROM1 image, which reaches the IOS prompt.
@@ -174,7 +174,7 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         AGS_NVRAM="$TMPDIR_T/ags_boot_nvram.bin"
         cp "$AGS_NVRAM_SRC" "$AGS_NVRAM"
         out=$($EMU --platform csc2 -q -r "$AGS_BOOT_ROM" --ags-image "$AGS_IMG" \
-            --card nvram@0 --ethernet csc-e@0/0=none \
+            --card nvram@0 --card csc-e@0,eth=none \
             --confreg 0x2104 --nvram "$AGS_NVRAM" --max-cycles 8000000000 \
             --until "Press RETURN to get started!" </dev/null 2>&1)
         rc=$?
@@ -202,7 +202,7 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         AGS_NVRAM="$TMPDIR_T/ags_mci_nvram.bin"
         cp "$AGS_NVRAM_SRC" "$AGS_NVRAM"
         out=$($EMU --platform csc2 -q -r "$AGS_BOOT_ROM" --ags-image "$AGS_IMG" \
-            --card nvram@0 --ethernet csc-e@0/0=none --card csc-mci@0 \
+            --card nvram@0 --card csc-e@0,eth=none --card csc-mci@0 \
             --confreg 0x2104 --nvram "$AGS_NVRAM" --max-cycles 8000000000 \
             --until "2 Serial network interface" </dev/null 2>&1)
         rc=$?

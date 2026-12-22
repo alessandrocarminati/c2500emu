@@ -202,9 +202,9 @@ def main():
                     "AGS": [emulator, "-q", "--platform", "csc2",
                             "--rom", os.path.abspath(args.AGS_ROM),
                             "--ags-image", os.path.abspath(args.AGS_IOS), "--confreg", "0x2101",
-                            "--card", "nvram@0", "--ethernet", "csc-e@0/0=none",
-                            "--card", "csc-mci@0", "--serial",
-                            "csc-mci@0/0=udp:%d:127.0.0.1:%d" % (udp["AGS"], udp["C2501"])],
+                            "--card", "nvram@0", "--card", "csc-e@0,eth=none",
+                            "--card", "csc-mci@0,s0=udp:%d:127.0.0.1:%d"
+                            % (udp["AGS"], udp["C2501"])],
                 }
                 for name in names:
                     stage = name + " launch"
