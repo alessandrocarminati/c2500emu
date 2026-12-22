@@ -33,7 +33,12 @@
  * auto-increment. RX, TX0 and TX1 have independent cursors; MEMD_SELECT sets
  * both the readreg and write0reg cursors for the controller memory test.
  * Command flow: write argreg, write cmdreg (runs the command), read
- * argreg (result) and/or cmdreg (response code). */
+ * argreg (result) and/or cmdreg (response code).
+ *
+ * memxreg (0x18-0x1B, the applique memory data port) reports no NVRAM: every
+ * access size reads all ones and writes are dropped, so IOS's NVRAM probe --
+ * write TESTPATTERN, read it back -- does not mistake the card for an NVRAM
+ * applique and uses the real NVRAM card. */
 #include <string.h>
 #include "ags_mci.h"
 #include "../common.h"
@@ -751,6 +756,8 @@ static uint16_t mci_read16(void *opaque, uint32_t off)
     struct ags_mci_unit *u = &units[(intptr_t)opaque];
     if (off == R_READREG || off == R_READREG + 2) /* data port: read + advance */
         return mci_data_read(u);
+    if (off >= R_MEMX && off + 1 <= R_MEMX + 3)   /* memxreg: no applique NVRAM */
+        return 0xffff;
     if (off + 1 >= AGS_MCI_STRIDE)
         return off < AGS_MCI_STRIDE ? (uint16_t)(mci_read8(opaque, off) << 8 | 0xff) : 0xffff;
     return (uint16_t)(u->regs[off] << 8 | u->regs[off + 1]);
@@ -758,11 +765,15 @@ static uint16_t mci_read16(void *opaque, uint32_t off)
 
 static uint8_t mci_read8(void *opaque, uint32_t off)
 {
+    if (off >= R_MEMX && off < R_MEMX + 4)        /* memxreg: no applique NVRAM */
+        return 0xff;
     return off < AGS_MCI_STRIDE ? units[(intptr_t)opaque].regs[off] : 0xff;
 }
 
 static void mci_write8(void *opaque, uint32_t off, uint8_t v)
 {
+    if (off >= R_MEMX && off < R_MEMX + 4)        /* memxreg: no applique NVRAM */
+        return;
     if (off < AGS_MCI_STRIDE)
         units[(intptr_t)opaque].regs[off] = v;
 }
@@ -786,6 +797,8 @@ static void mci_write16(void *opaque, uint32_t off, uint16_t v)
         return;
     }
     if (off + 1 >= AGS_MCI_STRIDE)
+        return;
+    if (off >= R_MEMX && off + 1 <= R_MEMX + 3)   /* memxreg: no applique NVRAM */
         return;
     u->regs[off] = (uint8_t)(v >> 8);
     u->regs[off + 1] = (uint8_t)v;

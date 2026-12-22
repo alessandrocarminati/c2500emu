@@ -74,7 +74,7 @@ void ags_sysctl_parity_error(uint32_t lane_mask)
 
 /* Public register/command values. */
 enum { R_CMD = 0, R_ARG = 2, R_READ = 4, R_WRITE0 = 8, R_WRITE1 = 12,
-       R_RXSTATUS = 16, R_RXLENGTH = 18, R_RXTYPE = 20 };
+       R_RXSTATUS = 16, R_RXLENGTH = 18, R_RXTYPE = 20, R_MEMX = 24 };
 enum { CMD_RESET = 1, CMD_SELECT = 3, CMD_MEMD_SELECT = 4, CMD_RX_SELECT = 5,
        CMD_TX0_SELECT = 6, CMD_TX1_SELECT = 7, CMD_RX_SETUP = 8, CMD_ASR = 9,
        CMD_CONDITIONS = 10, CMD_RX_MOVE = 11, CMD_INTERRUPT = 12,
@@ -384,6 +384,34 @@ static bool test_bus_longwords(void)
         REQUIRE(received(ch, expected[ch], sizeof expected[ch]));
     }
     REQUIRE(command(CMD_RX_FLUSH, 0) == RSP_OK);
+    return true;
+}
+
+/* memxreg (0x18) is the applique memory data port. This card has no NVRAM
+ * applique, so every access size reads all ones and writes are dropped: IOS's
+ * NVRAM probe (write TESTPATTERN, read it back) must not read its own pattern
+ * back and mistake the card for an NVRAM. */
+static bool test_memx_absent(void)
+{
+    REQUIRE(prepare(1, BUFFER_WORDS));
+    bus_fault f = { 0 };
+    /* One longword write, read back as one longword. */
+    f = (bus_fault){ 0 };
+    bus_write(r->base + R_MEMX, 4, 0x89abcdefu, &f);
+    REQUIRE(!f.faulted);            /* the card answers, no bus error */
+    f = (bus_fault){ 0 };
+    REQUIRE(bus_read(r->base + R_MEMX, 4, &f) == 0xffffffffu);
+    REQUIRE(!f.faulted);
+    /* Two word writes, read back as one longword. */
+    f = (bus_fault){ 0 };
+    bus_write(r->base + R_MEMX, 2, 0x89abu, &f);
+    REQUIRE(!f.faulted);
+    f = (bus_fault){ 0 };
+    bus_write(r->base + R_MEMX + 2, 2, 0xcdefu, &f);
+    REQUIRE(!f.faulted);
+    f = (bus_fault){ 0 };
+    REQUIRE(bus_read(r->base + R_MEMX, 4, &f) == 0xffffffffu);
+    REQUIRE(!f.faulted);
     return true;
 }
 
@@ -717,6 +745,7 @@ int main(void)
         { "rx-flush-move-ownership", test_rx_ownership },
         { "independent-cursors", test_cursors },
         { "bus-longword-order", test_bus_longwords },
+        { "memx-absent", test_memx_absent },
         { "tx-offsets-boundaries", test_tx_offsets },
         { "loopback-tx-completion", test_loopback_completion },
         { "disabled-reenable", test_disable },
