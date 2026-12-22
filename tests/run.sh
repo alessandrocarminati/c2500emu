@@ -449,32 +449,35 @@ if [ -e "$AGS_ROM" ]; then
     cli_bad --platform ags --card nvram@1                      # nvram has one slot
     cli_bad --platform ags --card foo@0                        # unknown model
     cli_bad --platform ags --card csc-e@0 --card csc-e@0       # duplicate card
-    cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/1=none   # no such port
-    cli_bad --platform ags --card csc-e@0 --serial csc-e@0/0=none     # wrong port type
-    cli_bad --platform ags --ethernet 0/0=none                         # model required
+    cli_bad --platform ags --card ,eth=none                    # model required
     cli_bad --platform ags --card csc-e@0 --nvram "$TMPDIR_T/cli-nvram.bin"  # --nvram without nvram@0
-    cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/0=none \
-        --ethernet csc-e@0/0=none                               # duplicate port
-    cli_bad --platform ags --card csc-e@0 --ethernet csc-e@0/0=tap:tap0   # CSC-E: none only
-    cli_bad --platform ags --card nvram@0 --ethernet nvram@0/0=none       # nvram has no ports
-    cli_bad --platform ags --card nvram@0 --mac nvram@0/0=02:00:00:00:00:02  # no ports
-    cli_bad --platform ags --mac 02:00:00:00:00:02                       # bare --mac
-    cli_bad --platform ags --card csc-e@0 --mac csc-e@0/0=02:00:00:00:00:02 \
-        --mac csc-e@0/0=02:00:00:00:00:03                               # duplicate MAC
-    cli_bad --platform ags --card csc-e@0 --card csc-e@1 \
-        --mac csc-e@0/0=02:00:00:00:00:02 \
-        --mac csc-e@1/0=02:00:00:00:00:02                               # duplicate MAC
+    cli_bad --platform ags --card csc-e@0,eth=tap:tap0         # CSC-E: none or udp: only
+    cli_bad --platform ags --card nvram@0,eth=none             # nvram has no ports
+    cli_bad --platform ags --card nvram@0,mac=02:00:00:00:00:02  # nvram has no ports
+    cli_bad --platform ags --mac 02:00:00:00:00:02             # bare --mac on the AGS
+    cli_bad --platform ags --card csc-e@0,mac=02:00:00:00:00:02,mac=02:00:00:00:00:03  # mac repeated
+    cli_bad --platform ags --card csc-e@0,mac=02:00:00:00:00:02 \
+        --card csc-e@1,mac=02:00:00:00:00:02                   # duplicate MAC address
     cli_bad --platform ags --eth0 none                             # fixed port
     cli_bad --platform ags --serial0 udp:1:2:3                     # fixed port
     cli_bad --platform c2500 --card csc-e@0                        # AGS-only option
     cli_bad --platform c2500 --mac csc-e@0/0=02:00:00:00:00:02     # qualified --mac
-    cli_good --platform ags --card nvram@0 --card csc-e@0 --ethernet csc-e@0/0=none
-    cli_good --platform ags --card nvram@0 --ethernet csc-e@0/0=none   # selector fits the card
-    cli_good --platform ags --ethernet csc-e@0/0=none                  # ... or --mac
-    cli_good --platform ags --mac csc-e@0/0=02:00:00:00:00:05
-    cli_good --platform ags --ethernet csc-e@0/0=none --card csc-e@0   # order irrelevant
+    cli_good --platform ags --card nvram@0 --card csc-e@0,eth=none
+    cli_good --platform ags --card csc-e@0,eth=none                # fits and configures
+    cli_good --platform ags --card csc-e@0,mac=02:00:00:00:00:05
     cli_good --platform ags --card CSC-E@0                         # names case-insensitive
-    cli_good --platform ags --card csc-e@3 --mac csc-e@3/0=02:00:00:00:03:07
+    cli_good --platform ags --card csc-e@3,mac=02:00:00:00:03:07
+    # --ethernet and --serial are removed and a qualified --mac is gone;
+    # each must be rejected with exit 1 and point at --card.
+    for opt in "--ethernet csc-e@0/0=none" "--serial csc-mci@0/0=none" \
+               "--mac csc-e@0/0=02:00:00:00:00:02"; do
+        out=$($EMU -q -r "$AGS_ROM" --max-cycles 1 --platform ags $opt \
+            </dev/null 2>&1)
+        rc=$?
+        [ $rc -eq 1 ] || { echo "  ags-card-cli: not rejected (exit $rc): $opt"; cli_fail=1; }
+        printf '%s\n' "$out" | grep -q -- "--card" ||
+            { echo "  ags-card-cli: rejection does not name --card: $opt"; cli_fail=1; }
+    done
     # A full cage fits at once -- 5 CSC-E + 8 CSC-MCI + NVRAM = 14 cards.
     cli_good --platform ags --card nvram@0 \
         --card csc-e@0 --card csc-e@1 --card csc-e@2 --card csc-e@3 --card csc-e@4 \

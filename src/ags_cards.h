@@ -1,11 +1,11 @@
 /* AGS Multibus card cage: cards are fitted explicitly on the command line --
- * --card MODEL@SLOT fits one, and the port options (--ethernet/--serial/--mac
- * MODEL@SLOT/PORT[=SPEC]) fit the card they name if it is not already fitted.
- * Only fitted cards are wired. The 2500's ports are fixed and do not use
- * this. Model table and slot ranges follow the Multibus assignment: CSC-E
- * Ethernet occupies the five 3COM slots 0-4 of the I/O window (offsets
- * 0x2000-0xA000, absolute 0x02102000 + slot*0x2000), the NVRAM card the
- * single NVRAM slot of the memory window (0x020B0000). */
+ * --card MODEL[@SLOT][,KEY=VALUE]... fits one and configures its ports; the
+ * old --ethernet/--serial/--mac options are removed. Only fitted cards
+ * are wired. The 2500's ports are fixed and do not use this. Model table and
+ * slot ranges follow the Multibus assignment: CSC-E Ethernet occupies the
+ * five 3COM slots 0-4 of the I/O window (offsets 0x2000-0xA000, absolute
+ * 0x02102000 + slot*0x2000), the NVRAM card the single NVRAM slot of the
+ * memory window (0x020B0000). */
 #ifndef C2500_AGS_CARDS_H
 #define C2500_AGS_CARDS_H
 
@@ -18,12 +18,11 @@
 
 enum ags_port_kind { AGS_PORT_ETHERNET, AGS_PORT_SERIAL };
 
-/* One port of a declared card, as configured by the options. */
+/* One port of a declared card, as configured by --card KEY=VALUE. */
 typedef struct ags_port {
-    bool via_ethernet;       /* --ethernet named this port */
-    bool via_serial;         /* --serial named this port */
-    const char *spec;        /* backend spec; NULL when omitted = none */
-    bool has_mac;            /* --mac named this port */
+    bool named;              /* a --card port key named this port */
+    const char *spec;        /* backend spec; NULL when the port is not named */
+    bool has_mac;            /* a --card mac= key named this port */
     uint8_t mac[6];
 } ags_port;
 
@@ -41,14 +40,11 @@ typedef struct ags_hw {
     ags_card cards[AGS_CARDS_MAX];
 } ags_hw;
 
-/* "MODEL@SLOT" or "MODEL@SLOT/PORT", with an optional "=SPEC" after the port.
- * The model name is matched case-insensitively and copied to out_model in
- * lowercase. Slot and port are decimal. Returns 0 on success, -1 on malformed
- * input (no message). */
+/* "MODEL@SLOT": the model name is matched case-insensitively and copied to
+ * out_model in lowercase; the slot is decimal. Returns 0 on success, -1 on
+ * malformed input (no message). */
 int ags_parse_card_sel(const char *sel, char *out_model, size_t modelsz,
                        unsigned *slot);
-int ags_parse_port_sel(const char *sel, char *out_model, size_t modelsz,
-                       unsigned *slot, unsigned *port, const char **spec);
 
 /* MAC address in any of the Cisco formats: 0000.0c38.897e,
  * 00:00:0c:38:89:7e or 00-00-0c-38-89-7e. 0 on success. */
@@ -65,21 +61,9 @@ int ags_parse_mac(const char *s, uint8_t mac[6]);
  * otherwise. */
 int ags_declare_card(ags_hw *hw, char *arg);
 
-/* --ethernet/--serial MODEL@SLOT/PORT[=SPEC]: configure a port, fitting the
- * card it names if not already fitted. An omitted =SPEC means backend none.
- * 0 on success, -1 (with a message) on an unknown model, a bad slot, an
- * unknown port, a wrong port type or a duplicate. */
-int ags_declare_port(ags_hw *hw, const char *sel, enum ags_port_kind kind);
-
-/* --mac MODEL@SLOT/PORT=ADDR: set the MAC of an Ethernet port, fitting the
- * card it names if not already fitted. 0 on success, -1 (with a message)
- * otherwise. */
-int ags_declare_mac(ags_hw *hw, const char *sel);
-
-/* Final check of the whole cage against the model table and the option
- * combination: card models and slots, duplicate cards, port types, the CSC-E
- * "none only" backend rule and duplicate MAC addresses. 0 on success, -1 (with
- * a message on stderr) otherwise. */
+/* Final check of the whole cage: card models and slots, duplicate cards, the
+ * "none or udp:" backend rule for a configured port and duplicate MAC
+ * addresses. 0 on success, -1 (with a message on stderr) otherwise. */
 int ags_hw_validate(const ags_hw *hw);
 
 /* Find a declared card by model@slot (model case-insensitive), or NULL. */

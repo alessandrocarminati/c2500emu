@@ -89,21 +89,8 @@ static void usage(FILE *fp)
 "                                   0x0210C000+unit*0x40 (2 serial channels)\n"
 "                          nvram: slot 0, configuration NVRAM at 0x020B0000\n"
 "                          e.g. --card csc-e@0,eth=none,mac=02:00:00:00:00:0a\n"
-"      --ethernet MODEL@SLOT/PORT=SPEC   backend for a card's Ethernet port;\n"
-"                          fits the card if not already fitted (csc-e: one\n"
-"                          frame per udp: datagram, as --eth0 on the 2500, or\n"
-"                          none; omitting =SPEC means none)\n"
-"      --serial MODEL@SLOT/PORT=SPEC     backend for a card's serial port;\n"
-"                          fits the card if not already fitted (csc-mci: one\n"
-"                          HDLC frame per udp: datagram, as --serial0 on the\n"
-"                          2500)\n"
-"      --mac MODEL@SLOT/PORT=ADDR        override an Ethernet port's MAC\n"
-"                          (default 02:00:00:00:SS:01, SS = slot); fits the\n"
-"                          card if not already fitted\n"
-"                          e.g. --platform csc2 --card nvram@0\n"
-"                               --ethernet csc-e@0/0=none\n"
-"                          the 2500 uses --eth0/--eth1/--serial0/--serial1 and\n"
-"                          a plain --mac ADDR instead\n"
+"                          The 2500 uses --eth0/--eth1/--serial0/--serial1\n"
+"                          and a plain --mac ADDR instead.\n"
 "\n"
 "Run control:\n"
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
@@ -239,12 +226,12 @@ int main(int argc, char **argv)
     /* AGS card selectors, kept verbatim until the platform is known
      * (--platform may come after them); validated before machine_init.
      * card_sels is char * because ags_declare_card splits each one in place
-     * at its commas so the KEY=VALUE values keep pointing into argv. */
+     * at its commas so the KEY=VALUE values keep pointing into argv.
+     * --ethernet/--serial/qualified --mac are removed: --card is the only
+     * way to fit or configure a card, so their selector arrays are gone. */
     enum { AGS_SEL_MAX = 32 };
     char *card_sels[AGS_SEL_MAX];
-    const char *eth_sels[AGS_SEL_MAX];
-    const char *ser_sels[AGS_SEL_MAX], *mac_sels[AGS_SEL_MAX];
-    int n_card_sels = 0, n_eth_sels = 0, n_ser_sels = 0, n_mac_sels = 0;
+    int n_card_sels = 0;
     int c;
 
     while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:dvqh", opts, NULL)) != -1) {
@@ -293,19 +280,13 @@ int main(int argc, char **argv)
             card_sels[n_card_sels++] = optarg;
             break;
         case OPT_ETHERNET:
-            if (n_eth_sels == AGS_SEL_MAX) {
-                fprintf(stderr, "too many --ethernet options\n");
-                return 1;
-            }
-            eth_sels[n_eth_sels++] = optarg;
-            break;
+            fprintf(stderr, "--ethernet was removed: use --card csc-e@N,eth=SPEC "
+                    "(2500: --eth0)\n");
+            return 1;
         case OPT_SERIAL:
-            if (n_ser_sels == AGS_SEL_MAX) {
-                fprintf(stderr, "too many --serial options\n");
-                return 1;
-            }
-            ser_sels[n_ser_sels++] = optarg;
-            break;
+            fprintf(stderr, "--serial was removed: use --card csc-mci@N,s0=SPEC "
+                    "(2500: --serial0)\n");
+            return 1;
         case 'r': cfg.rom_path = optarg; break;
         case 'f': cfg.flash_path = optarg; break;
         case 'n': cfg.nvram_path = optarg; break;
@@ -393,21 +374,17 @@ int main(int argc, char **argv)
             }
             break;
         case OPT_MAC:
-            if (strchr(optarg, '@')) {       /* qualified: AGS cards only */
-                if (n_mac_sels == AGS_SEL_MAX) {
-                    fprintf(stderr, "too many --mac options\n");
-                    return 1;
-                }
-                mac_sels[n_mac_sels++] = optarg;
-            } else {
-                if (ags_parse_mac(optarg, cfg.mac) != 0) {
-                    fprintf(stderr, "--mac: expected 0000.0c38.897e or 00:00:0c:38:89:7e\n");
-                    return 1;
-                }
-                if (cfg.mac[0] & 1)
-                    fprintf(stderr, "warning: --mac %s is a multicast address\n", optarg);
-                cfg.has_mac = true;
+            if (strchr(optarg, '@')) {       /* qualified: removed */
+                fprintf(stderr, "--mac on the AGS: use --card csc-e@N,mac=ADDR\n");
+                return 1;
             }
+            if (ags_parse_mac(optarg, cfg.mac) != 0) {
+                fprintf(stderr, "--mac: expected 0000.0c38.897e or 00:00:0c:38:89:7e\n");
+                return 1;
+            }
+            if (cfg.mac[0] & 1)
+                fprintf(stderr, "warning: --mac %s is a multicast address\n", optarg);
+            cfg.has_mac = true;
             break;
         case OPT_SERIAL_NUMBER: {
             size_t n = strlen(optarg);
@@ -446,20 +423,19 @@ int main(int argc, char **argv)
      * anywhere, so this runs after the whole command line is parsed, before
      * machine_init. */
     if (cfg.platform == PLATFORM_C2500) {
-        if (n_card_sels || n_eth_sels || n_ser_sels || n_mac_sels) {
-            fprintf(stderr, "--card/--ethernet/--serial and a qualified --mac are "
-                    "AGS-only: the 2500's ports are fixed (--eth0/--eth1/"
-                    "--serial0/--serial1, --mac ADDR)\n");
+        if (n_card_sels) {
+            fprintf(stderr, "--card is AGS-only: the 2500's ports are fixed "
+                    "(--eth0/--eth1/--serial0/--serial1, --mac ADDR)\n");
             return 1;
         }
     } else {
         if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1]) {
             fprintf(stderr, "--eth0/--eth1/--serial0/--serial1 are 2500-only: the "
-                    "AGS fits cards with --card/--ethernet/--serial\n");
+                    "AGS fits cards with --card\n");
             return 1;
         }
         if (cfg.has_mac) {
-            fprintf(stderr, "--mac on the AGS: use --mac MODEL@SLOT/PORT=ADDR\n");
+            fprintf(stderr, "--mac on the AGS: use --card csc-e@N,mac=ADDR\n");
             return 1;
         }
         /* Cards that name a slot (@) are fitted first, in command-line order,
@@ -470,15 +446,6 @@ int main(int argc, char **argv)
                 if (card_has_slot(card_sels[i]) == (pass == 0) &&
                     ags_declare_card(&cfg.ags, card_sels[i]) != 0)
                     return 1;
-        for (int i = 0; i < n_eth_sels; i++)
-            if (ags_declare_port(&cfg.ags, eth_sels[i], AGS_PORT_ETHERNET) != 0)
-                return 1;
-        for (int i = 0; i < n_ser_sels; i++)
-            if (ags_declare_port(&cfg.ags, ser_sels[i], AGS_PORT_SERIAL) != 0)
-                return 1;
-        for (int i = 0; i < n_mac_sels; i++)
-            if (ags_declare_mac(&cfg.ags, mac_sels[i]) != 0)
-                return 1;
         if (ags_hw_validate(&cfg.ags) != 0)
             return 1;
         if (cfg.nvram_path && !ags_card_find(&cfg.ags, "nvram", 0)) {
