@@ -47,6 +47,10 @@ reach the AGS ROM and I/O addresses.
                --card csc-e@0,eth=none \
                --nvram my-ags-nvram.bin --confreg 0x2104
 
+The AGS AUX line is exposed with `--aux tcp:PORT`: a raw TCP byte stream on
+`127.0.0.1:PORT` (`PORT` 0 lets the kernel choose), one client at a time, no
+telnet negotiation. AGS-only.
+
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
 quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 `--telnet 2001` serves the console on `telnet 127.0.0.1 2001` (add

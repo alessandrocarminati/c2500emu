@@ -26,6 +26,7 @@
 #include "dev/ags_csce.h"
 #include "dev/ags_mci.h"
 #include "dev/scc.h"
+#include "host/auxline.h"
 #include "host/console.h"
 #include "host/net.h"
 #include "cpu/musashi/m68k.h"
@@ -410,6 +411,8 @@ int machine_init(const machine_config *c)
     } else {
         if (init_ags_devices() != 0)
             return -1;
+        if (cfg.aux && auxline_open(cfg.aux) != 0)
+            return -1;
     }
 
     cpu_init();
@@ -735,6 +738,7 @@ void machine_shutdown(void)
         net_close(csce_nets[i]);
         csce_nets[i] = NULL;
     }
+    auxline_close();
     bus_free();
 }
 

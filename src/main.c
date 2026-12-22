@@ -95,6 +95,11 @@ static void usage(FILE *fp)
 "                          The 2500 uses --eth0/--eth1/--serial0/--serial1\n"
 "                          and a plain --mac ADDR instead.\n"
 "\n"
+"AGS AUX port (--platform ags only):\n"
+"      --aux tcp:PORT     serve the AGS AUX line as a raw TCP byte stream on\n"
+"                          127.0.0.1:PORT, one client at a time (no telnet\n"
+"                          negotiation)\n"
+"\n"
 "Run control:\n"
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
 "      --until TEXT        stop once the console prints TEXT (exit 0)\n"
@@ -161,11 +166,13 @@ int main(int argc, char **argv)
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
-           OPT_PLATFORM, OPT_AGS_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL };
+           OPT_PLATFORM, OPT_AGS_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
+           OPT_AUX };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
         { "card",          required_argument, 0, OPT_CARD },
+        { "aux",           required_argument, 0, OPT_AUX },
         { "ethernet",      required_argument, 0, OPT_ETHERNET },
         { "serial",        required_argument, 0, OPT_SERIAL },
         { "rom",           required_argument, 0, 'r' },
@@ -369,6 +376,7 @@ int main(int argc, char **argv)
         case OPT_ETH1:        cfg.eth[1] = optarg; break;
         case OPT_SERIAL0:     cfg.serial[0] = optarg; break;
         case OPT_SERIAL1:     cfg.serial[1] = optarg; break;
+        case OPT_AUX:         cfg.aux = optarg; break;
         case OPT_BOARD:
             cfg.board = (int)parse_u64(optarg, "board");
             if (cfg.board != 2501 && cfg.board != 2514) {
@@ -429,6 +437,10 @@ int main(int argc, char **argv)
         if (n_card_sels) {
             fprintf(stderr, "--card is AGS-only: the 2500's ports are fixed "
                     "(--eth0/--eth1/--serial0/--serial1, --mac ADDR)\n");
+            return 1;
+        }
+        if (cfg.aux) {
+            fprintf(stderr, "--aux is AGS-only: the 2500 has no AUX port\n");
             return 1;
         }
     } else {

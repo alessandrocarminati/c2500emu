@@ -504,6 +504,12 @@ if [ -e "$AGS_ROM" ]; then
     cli_good --platform ags --card csc-e@0,mac=02:00:00:00:00:05
     cli_good --platform ags --card CSC-E@0                         # names case-insensitive
     cli_good --platform ags --card csc-e@3,mac=02:00:00:00:03:07
+    # --aux tcp:PORT is the AGS AUX listener. tcp:0 starts (the kernel
+    # picks the port); a bad spec or the 2500 platform is rejected (exit 1).
+    cli_good --platform ags --aux tcp:0
+    cli_bad --platform ags --aux tcp:x
+    cli_bad --platform ags --aux udp:1:h:2
+    cli_bad --platform c2500 --aux tcp:0
     # --ethernet and --serial are removed and a qualified --mac is gone;
     # each must be rejected with exit 1 and point at --card.
     for opt in "--ethernet csc-e@0/0=none" "--serial csc-mci@0/0=none" \

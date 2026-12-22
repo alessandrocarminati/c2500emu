@@ -28,6 +28,7 @@ typedef struct machine_config {
     uint32_t    timer_cycles_per_tick;
     const char *eth[2];          /* network backend specs, NULL = none */
     const char *serial[2];       /* serial backend specs, NULL = no cable */
+    const char *aux;             /* AGS AUX backend spec (tcp:PORT), NULL = none */
     /* Cookie (board identity). Without cookie_path the cookie starts zeroed
      * and is built from these; with it, the ones given override the file. */
     int         board;           /* 0 = not given, else 2501, 2514 */
