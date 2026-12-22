@@ -54,10 +54,16 @@ int ags_parse_port_sel(const char *sel, char *out_model, size_t modelsz,
  * 00:00:0c:38:89:7e or 00-00-0c-38-89-7e. 0 on success. */
 int ags_parse_mac(const char *s, uint8_t mac[6]);
 
-/* --card MODEL@SLOT: fit a card. Rejects unknown models, slots outside the
- * model's range, duplicates and a full cage. 0 on success, -1 (message on
- * stderr) otherwise. */
-int ags_declare_card(ags_hw *hw, const char *sel);
+/* --card MODEL[@SLOT][,KEY=VALUE]...: fit a card and configure it. The first
+ * part is MODEL@SLOT, or MODEL alone for the lowest free slot of that model
+ * (MODEL@ with no slot is an error). Each later part is KEY=VALUE: a port name
+ * (eth for csc-e, s0/s1 for csc-mci) sets that port's backend, mac (csc-e
+ * only) sets its address. Splits `arg` in place at the commas so the values
+ * keep pointing into argv. Rejects unknown models, slots outside the model's
+ * range, duplicates, a full cage, unknown or repeated keys, a missing '=', an
+ * empty value and an empty part. 0 on success, -1 (message on stderr)
+ * otherwise. */
+int ags_declare_card(ags_hw *hw, char *arg);
 
 /* --ethernet/--serial MODEL@SLOT/PORT[=SPEC]: configure a port, fitting the
  * card it names if not already fitted. An omitted =SPEC means backend none.
@@ -82,5 +88,10 @@ ags_card *ags_card_find(ags_hw *hw, const char *model, unsigned slot);
 /* Number of ports the card's model defines (csc-e: 1 Ethernet, csc-mci: 2
  * serial, nvram: 0). 0 for an unknown model. */
 int ags_card_n_ports(const ags_card *card);
+
+/* Name of one of the card's ports as --card spells it in KEY=VALUE: "eth" for
+ * the csc-e Ethernet port, "s0"/"s1" for the csc-mci serial channels. NULL
+ * when the model is unknown or `port` is out of range. */
+const char *ags_port_name(const ags_card *card, int port);
 
 #endif

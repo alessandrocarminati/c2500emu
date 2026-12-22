@@ -10,25 +10,32 @@
 #include "ags_cards.h"
 
 /* The models the cage can hold. n_ports is the number of ports per card and
- * port_kind their type; the CSC-E's Ethernet port is unit 0. */
+ * port_kind their type; the CSC-E's Ethernet port is unit 0. port_names gives
+ * each port the name --card KEY=VALUE uses for it. */
 struct ags_model {
     const char *name;             /* canonical, lowercase */
     int n_slots;                  /* valid slots 0 .. n_slots-1 */
     int n_ports;
     enum ags_port_kind port_kind;
+    const char *const *port_names; /* per-port names, NULL when n_ports is 0 */
 };
+
+/* The port names --card spells: the csc-e Ethernet port is "eth", the two
+ * csc-mci serial channels are "s0" and "s1". */
+static const char *const csc_e_port_names[] = { "eth" };
+static const char *const csc_mci_port_names[] = { "s0", "s1" };
 
 static const struct ags_model ags_models[] = {
     /* CSC-E Ethernet: the 3COM slots 0-4 of the Multibus I/O window
      * (offsets 0x2000-0xA000). */
-    { "csc-e", AGS_CSC_E_SLOTS, 1, AGS_PORT_ETHERNET },
+    { "csc-e", AGS_CSC_E_SLOTS, 1, AGS_PORT_ETHERNET, csc_e_port_names },
     /* Multibus NVRAM card: the single NVRAM slot of the memory window
      * (0x020B0000). No ports. */
-    { "nvram", 1, 0, AGS_PORT_ETHERNET },
+    { "nvram", 1, 0, AGS_PORT_ETHERNET, NULL },
     /* CSC-MCI synchronous serial controller: Multibus I/O units 0-7
      * (0x0210C000 + unit*0x40). The CSC-2T profile carries 2
      * high-speed serial channels; the data path is a later stage. */
-    { "csc-mci", AGS_CSC_MCI_SLOTS, 2, AGS_PORT_SERIAL },
+    { "csc-mci", AGS_CSC_MCI_SLOTS, 2, AGS_PORT_SERIAL, csc_mci_port_names },
 };
 
 static const struct ags_model *ags_model_find(const char *name)
@@ -52,6 +59,14 @@ int ags_card_n_ports(const ags_card *card)
 {
     const struct ags_model *m = ags_model_find(card->model);
     return m ? m->n_ports : 0;
+}
+
+const char *ags_port_name(const ags_card *card, int port)
+{
+    const struct ags_model *m = ags_model_find(card->model);
+    if (!m || port < 0 || port >= m->n_ports)
+        return NULL;
+    return m->port_names[port];
 }
 
 /* ---- selectors ------------------------------------------------------------- */
@@ -181,21 +196,170 @@ static ags_card *ags_card_fit(ags_hw *hw, const char *model, unsigned slot,
     return c;
 }
 
-int ags_declare_card(ags_hw *hw, const char *sel)
+/* Comma-separated list of the KEY names a model accepts in --card: its port
+ * names, plus "mac" when it has an Ethernet port. Used by the unknown-key
+ * error so the message can name what is valid. */
+static void ags_model_keys(const struct ags_model *m, char *buf, size_t bufsz)
+{
+    size_t n = 0;
+    buf[0] = '\0';
+    for (int i = 0; i < m->n_ports && n + 1 < bufsz; i++) {
+        int w = snprintf(buf + n, bufsz - n, "%s%s", n ? ", " : "",
+                         m->port_names[i]);
+        if (w <= 0)
+            break;
+        n += (size_t)w;
+    }
+    if (m->port_kind == AGS_PORT_ETHERNET && m->n_ports > 0 && n + 1 < bufsz) {
+        int w = snprintf(buf + n, bufsz - n, "%smac", n ? ", " : "");
+        if (w > 0)
+            n += (size_t)w;
+    }
+}
+
+int ags_declare_card(ags_hw *hw, char *arg)
 {
     char model[32];
-    unsigned slot;
+    unsigned slot = 0;
+    bool have_slot = false;
 
-    if (ags_parse_card_sel(sel, model, sizeof model, &slot) != 0) {
-        fprintf(stderr, "--card: expected MODEL@SLOT (e.g. csc-e@0), got '%s'\n",
-                sel);
+    /* The first comma-separated part is MODEL[@SLOT]; split it in place so
+     * the KEY=VALUE values below still point into argv (machine.c reads them
+     * after the option loop, as it did for the old --ethernet/--serial). */
+    char *comma = strchr(arg, ',');
+    if (comma)
+        *comma = '\0';
+    char *first = arg;
+
+    /* Model name: [A-Za-z0-9_-]+, lowercased as the old --card matched. */
+    size_t n = 0;
+    const char *cp = first;
+    while (*cp && *cp != '@') {
+        if (!isalnum((unsigned char)*cp) && *cp != '-' && *cp != '_') {
+            fprintf(stderr, "--card %s: bad character '%c' in the model name\n",
+                    first, *cp);
+            return -1;
+        }
+        if (n + 1 >= sizeof model) {
+            fprintf(stderr, "--card %s: model name too long\n", first);
+            return -1;
+        }
+        model[n++] = (char)tolower((unsigned char)*cp);
+        cp++;
+    }
+    model[n] = '\0';
+    if (!n) {
+        fprintf(stderr, "--card %s: expected MODEL[@SLOT]\n", first);
         return -1;
     }
-    if (ags_card_find(hw, model, slot)) {
-        fprintf(stderr, "--card: %s@%u is already declared\n", model, slot);
+
+    if (*cp == '@') {
+        cp++;
+        if (!isdigit((unsigned char)*cp) ||
+            take_uint(&cp, &slot) != 0 || *cp != '\0') {
+            fprintf(stderr, "--card %s: expected MODEL@SLOT with a decimal "
+                    "slot, got '%s'\n", model, first);
+            return -1;
+        }
+        have_slot = true;
+    } else if (*cp != '\0') {
+        fprintf(stderr, "--card %s: unexpected '%s' after the model name\n",
+                model, cp);
         return -1;
     }
-    return ags_card_fit(hw, model, slot, "--card") ? 0 : -1;
+
+    const struct ags_model *m = ags_model_find(model);
+    if (!m) {
+        fprintf(stderr, "--card %s: unknown model '%s' (csc-e, csc-mci, nvram)\n",
+                first, model);
+        return -1;
+    }
+    if (!have_slot) {
+        /* MODEL alone: the lowest free slot of this model. */
+        while (slot < (unsigned)m->n_slots && ags_card_find(hw, model, slot))
+            slot++;
+        if (slot >= (unsigned)m->n_slots) {
+            fprintf(stderr, "--card %s: no free %s slot (0-%d all taken)\n",
+                    first, m->name, m->n_slots - 1);
+            return -1;
+        }
+    } else if (ags_card_find(hw, model, slot)) {
+        fprintf(stderr, "--card %s: %s@%u is already declared\n", first,
+                model, slot);
+        return -1;
+    }
+    ags_card *c = ags_card_fit(hw, model, slot, "--card");
+    if (!c)
+        return -1;                    /* ags_card_fit logged the reason */
+
+    /* The remaining parts are KEY=VALUE, split in place at the commas. */
+    bool port_given[AGS_CARD_MAX_PORTS] = { false };
+    bool mac_given = false;
+    for (char *part = comma ? comma + 1 : NULL; part;) {
+        char *next = strchr(part, ',');
+        if (next)
+            *next = '\0';
+        if (*part == '\0') {
+            fprintf(stderr, "--card %s: empty part (expected KEY=VALUE)\n",
+                    model);
+            return -1;
+        }
+        char *eq = strchr(part, '=');
+        if (!eq) {
+            fprintf(stderr, "--card %s: expected KEY=VALUE, got '%s'\n",
+                    model, part);
+            return -1;
+        }
+        *eq = '\0';
+        char *key = part;
+        char *value = eq + 1;
+        if (*value == '\0') {
+            fprintf(stderr, "--card %s: empty value for key '%s'\n", model, key);
+            return -1;
+        }
+
+        int port = -1;
+        for (int i = 0; i < m->n_ports; i++)
+            if (!strcmp(m->port_names[i], key)) {
+                port = i;
+                break;
+            }
+        if (port >= 0) {
+            if (port_given[port]) {
+                fprintf(stderr, "--card %s: key '%s' is repeated\n", model, key);
+                return -1;
+            }
+            port_given[port] = true;
+            ags_port *pt = &c->ports[port];
+            pt->spec = value;         /* points into argv */
+            pt->via_ethernet = m->port_kind == AGS_PORT_ETHERNET;
+            pt->via_serial = m->port_kind == AGS_PORT_SERIAL;
+        } else if (!strcmp(key, "mac") &&
+                   m->port_kind == AGS_PORT_ETHERNET && m->n_ports > 0) {
+            if (mac_given) {
+                fprintf(stderr, "--card %s: key 'mac' is repeated\n", model);
+                return -1;
+            }
+            uint8_t mac[6];
+            if (ags_parse_mac(value, mac) != 0) {
+                fprintf(stderr, "--card %s: expected 0000.0c38.897e or "
+                        "00:00:0c:38:89:7e for mac, got '%s'\n", model, value);
+                return -1;
+            }
+            mac_given = true;
+            ags_port *pt = &c->ports[0];   /* the csc-e Ethernet port */
+            pt->has_mac = true;
+            memcpy(pt->mac, mac, sizeof mac);
+        } else {
+            char keys[64];
+            ags_model_keys(m, keys, sizeof keys);
+            fprintf(stderr, "--card %s: unknown key '%s' (valid keys: %s)\n",
+                    model, key, keys[0] ? keys : "none");
+            return -1;
+        }
+        part = next ? next + 1 : NULL;
+    }
+    return 0;
 }
 
 /* A port selector fits its card if it is not already fitted (main.c declares

@@ -496,6 +496,54 @@ if [ -e "$AGS_ROM" ]; then
         echo "FAIL ags-card-cli (see above)"
         fail=$((fail + 1))
     fi
+    # --card MODEL[@SLOT][,KEY=VALUE]... fits a card and configures it in
+    # one option. SLOT may be omitted, taking the lowest free slot of that
+    # model; each KEY=VALUE part sets a port's backend (a port name: eth for
+    # csc-e, s0/s1 for csc-mci) or a csc-e's mac. The malformed forms and a
+    # sixth csc-e (no free slot) are refused. cli_bad/cli_good above name
+    # ags-card-cli, so this test carries its own helpers.
+    keys_fail=0
+    keys_good() {  # the whole command line must start and stop cleanly
+        $EMU -q -r "$AGS_ROM" --max-cycles 1 "$@" </dev/null >/dev/null 2>&1
+        rc=$?
+        if [ $rc -ne 0 ]; then
+            echo "  ags-card-keys: not accepted (exit $rc): $*"
+            keys_fail=1
+        fi
+    }
+    keys_bad() {   # the whole command line must be rejected with exit 1
+        $EMU -q -r "$AGS_ROM" --max-cycles 1 "$@" </dev/null >/dev/null 2>&1
+        rc=$?
+        if [ $rc -ne 1 ]; then
+            echo "  ags-card-keys: not rejected (exit $rc): $*"
+            keys_fail=1
+        fi
+    }
+    keys_good --platform ags --card nvram
+    keys_good --platform ags --card csc-e,eth=none,mac=02:00:00:00:00:0a
+    keys_good --platform ags --card csc-mci@3,s1=none
+    # a bare MODEL takes the lowest free slot: csc-e@0 plus a bare csc-e give
+    # slots 0 and 1, which the link table must list
+    out=$(printf 'link\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --max-cycles 100000 \
+            --card csc-e --card csc-e@0 2>&1)
+    printf '%s\n' "$out" | grep -q 'csc-e@0/0' || keys_fail=1
+    printf '%s\n' "$out" | grep -q 'csc-e@1/0' || keys_fail=1
+    keys_bad --platform ags --card csc-e,eth=                       # empty value
+    keys_bad --platform ags --card csc-e,s0=none                    # not a csc-e port
+    keys_bad --platform ags --card csc-mci,mac=02:00:00:00:00:0a    # mac is csc-e only
+    keys_bad --platform ags --card csc-e,eth=none,eth=none          # repeated key
+    keys_bad --platform ags --card csc-e,,eth=none                  # empty part
+    keys_bad --platform ags --card csc-e@                           # MODEL@ with no slot
+    keys_bad --platform ags --card csc-e --card csc-e --card csc-e \
+        --card csc-e --card csc-e --card csc-e                      # a sixth csc-e
+    if [ $keys_fail -eq 0 ]; then
+        echo "PASS ags-card-keys"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-card-keys (see above)"
+        fail=$((fail + 1))
+    fi
     # Every CSC-E gets its own default MAC (02:00:00:00:SS:01, SS =
     # slot) so two cards are distinguishable, and the messages name ports
     # with their command-line selector. csc-e@0 and csc-e@1 must differ;

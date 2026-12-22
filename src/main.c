@@ -78,13 +78,17 @@ static void usage(FILE *fp)
 "                          2500's ports are fixed; the AGS uses --card below\n"
 "\n"
 "AGS cards (Multibus cage; --platform ags/csc2..csc4 only):\n"
-"      --card MODEL@SLOT     fit a Multibus card (repeatable). Models:\n"
+"      --card MODEL[@SLOT][,KEY=VALUE]...  fit a Multibus card and configure it\n"
+"                          (repeatable). SLOT may be omitted, taking the lowest\n"
+"                          free slot of that model. Each KEY=VALUE part\n"
+"                          configures the card: a port name sets its backend\n"
+"                          (eth for csc-e, s0/s1 for csc-mci: none or udp:...),\n"
+"                          mac=ADDR sets a csc-e's MAC. Models:\n"
 "                          csc-e: Ethernet, slots 0-4, at 0x02102000+slot*0x2000\n"
 "                          csc-mci: synchronous serial, units 0-7, at\n"
 "                                   0x0210C000+unit*0x40 (2 serial channels)\n"
 "                          nvram: slot 0, configuration NVRAM at 0x020B0000\n"
-"                          (needed for nvram, or to fit a card without\n"
-"                          configuring its ports)\n"
+"                          e.g. --card csc-e@0,eth=none,mac=02:00:00:00:00:0a\n"
 "      --ethernet MODEL@SLOT/PORT=SPEC   backend for a card's Ethernet port;\n"
 "                          fits the card if not already fitted (csc-e: one\n"
 "                          frame per udp: datagram, as --eth0 on the 2500, or\n"
@@ -146,6 +150,18 @@ static uint64_t parse_u64(const char *s, const char *what)
         exit(1);
     }
     return v;
+}
+
+/* True when the first comma-separated part of a --card argument names a slot
+ * (MODEL@SLOT), as against a bare MODEL that takes the lowest free slot. The
+ * @SLOT cards are fitted first so a bare MODEL then sees which slots are free.
+ * Works on the string before or after ags_declare_card has split it in
+ * place: once split, the first part is NUL-terminated and still holds the '@'. */
+static bool card_has_slot(const char *s)
+{
+    const char *comma = strchr(s, ',');
+    size_t len = comma ? (size_t)(comma - s) : strlen(s);
+    return memchr(s, '@', len) != NULL;
 }
 
 int main(int argc, char **argv)
@@ -221,9 +237,12 @@ int main(int argc, char **argv)
     const char *load_state = NULL;
     bool telnet_wait = false;
     /* AGS card selectors, kept verbatim until the platform is known
-     * (--platform may come after them); validated before machine_init. */
+     * (--platform may come after them); validated before machine_init.
+     * card_sels is char * because ags_declare_card splits each one in place
+     * at its commas so the KEY=VALUE values keep pointing into argv. */
     enum { AGS_SEL_MAX = 32 };
-    const char *card_sels[AGS_SEL_MAX], *eth_sels[AGS_SEL_MAX];
+    char *card_sels[AGS_SEL_MAX];
+    const char *eth_sels[AGS_SEL_MAX];
     const char *ser_sels[AGS_SEL_MAX], *mac_sels[AGS_SEL_MAX];
     int n_card_sels = 0, n_eth_sels = 0, n_ser_sels = 0, n_mac_sels = 0;
     int c;
@@ -443,9 +462,14 @@ int main(int argc, char **argv)
             fprintf(stderr, "--mac on the AGS: use --mac MODEL@SLOT/PORT=ADDR\n");
             return 1;
         }
-        for (int i = 0; i < n_card_sels; i++)
-            if (ags_declare_card(&cfg.ags, card_sels[i]) != 0)
-                return 1;
+        /* Cards that name a slot (@) are fitted first, in command-line order,
+         * so a bare MODEL card (no @) then takes the lowest slot still free.
+         * Each group keeps its command-line order. */
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < n_card_sels; i++)
+                if (card_has_slot(card_sels[i]) == (pass == 0) &&
+                    ags_declare_card(&cfg.ags, card_sels[i]) != 0)
+                    return 1;
         for (int i = 0; i < n_eth_sels; i++)
             if (ags_declare_port(&cfg.ags, eth_sels[i], AGS_PORT_ETHERNET) != 0)
                 return 1;
