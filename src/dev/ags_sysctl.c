@@ -155,6 +155,14 @@ void ags_sysctl_init(int confreg, uint8_t version)
     ags_sysctl_reset();
 }
 
+/* The --confreg value this machine started with (0 when none was given, i.e.
+ * confreg 0xffff: no autoboot, straight to the monitor). Not the live
+ * register: the ROM's read-modify-writes change s.config, this stays put. */
+uint16_t ags_sysctl_confreg(void)
+{
+    return s.confinit;
+}
+
 void ags_sysctl_info(FILE *fp)
 {
     fprintf(fp, "ags sysctl: control=%04x mblbase=%04x mbmbase=%04x mbsize=%04x\n",

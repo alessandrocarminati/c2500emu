@@ -50,6 +50,8 @@
 #include "cpu/musashi/m68k.h"
 #include "bus.h"
 #include "dev/nvram.h"
+#include "dev/ags_sysctl.h"
+#include "machine.h"
 
 bool     idle_profiling;
 uint32_t idle_watch_pc = 0xffffffffu;
@@ -136,10 +138,18 @@ static bool in_rom(uint32_t pc) { return (pc >> 24) == (ROM_BASE >> 24); }
 void idle_reset(void)
 {
     idle_skip_pending = false;
-    int cr = nvram_confreg();
-    if (cr < 0)
-        cr = 0x0101;                   /* the boot ROM's default */
-    s.rom_final = (cr & 0xf) <= 1;
+    if (machine_platform() == PLATFORM_AGS) {
+        /* AGS: boot field 0 stays in the ROM monitor (the final system);
+         * 1 and above start the PROM1 system image, so the search waits for
+         * the image instead of learning the ROM's loop. No --confreg means
+         * confreg 0xffff (no autoboot): confinit 0, boot field 0. */
+        s.rom_final = (ags_sysctl_confreg() & 0xf) == 0;
+    } else {
+        int cr = nvram_confreg();
+        if (cr < 0)
+            cr = 0x0101;                   /* the boot ROM's default */
+        s.rom_final = (cr & 0xf) <= 1;
+    }
     s.in_image = false;
     s.attempts = 0;
     enter(s.enabled || s.survey ? ST_WAIT : ST_OFF, s.now());

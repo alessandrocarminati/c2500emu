@@ -41,6 +41,10 @@
  * status-register version field (0 = CSC1/CSC2, 1 = CSC3, 2 = CSC4). */
 void ags_sysctl_init(int confreg, uint8_t version);
 void ags_sysctl_reset(void);
+/* The --confreg value this machine started with (0 when none was given, i.e.
+ * confreg 0xffff: no autoboot). Used by idle detection to tell the AGS boot
+ * ROM monitor (boot field 0) from the PROM1 system image (field 1+). */
+uint16_t ags_sysctl_confreg(void);
 const io_region *ags_ctl_region(void);
 const io_region *ags_status_region(void);
 void ags_sysctl_info(FILE *fp);

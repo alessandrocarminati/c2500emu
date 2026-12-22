@@ -249,6 +249,28 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+    # On the AGS the idle search waits for the PROM1 system image when
+    # the confreg boot field is 1 or above, and treats the ROM monitor as the
+    # final system when the boot field is 0 (no --confreg means confreg
+    # 0xffff, no autoboot). The search never runs here (--max-cycles 1, -d),
+    # so "info" reports the state idle_reset prepared from the confreg.
+    out=$(printf 'info\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --idle on --max-cycles 1 \
+            --confreg 0x2101 2>&1)
+    idle_fail=0
+    printf '%s\n' "$out" | grep -q "for the system image to start" || idle_fail=1
+    out=$(printf 'info\nq\n' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --idle on --max-cycles 1 \
+            --confreg 0x2100 2>&1)
+    printf '%s\n' "$out" | grep -q "for the system image to start" && idle_fail=1
+    if [ $idle_fail -eq 0 ]; then
+        echo "PASS ags-idle-confreg"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-idle-confreg; last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
     # Search ends for every range and rejects a malformed pattern.
     # The old loop bound (a + patlen <= end) wrapped at the top of the
     # address space and never ended; "abc" took one digit but stepped two,
