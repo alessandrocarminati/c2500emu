@@ -272,9 +272,6 @@ static int init_ags_devices(void)
                          cfg.nvram_path);
                     return -1;
                 }
-            } else {
-                LOGI("machine", "no --nvram: the Multibus NVRAM card is not backed "
-                     "by a file (configuration changes are lost on exit)");
             }
         } else if (!strcmp(card->model, "csc-e")) {
             uint8_t mac[6];
@@ -292,12 +289,6 @@ static int init_ags_devices(void)
                     return -1;
                 ags_csce_attach(card->slot, n);
                 csce_nets[card->slot] = n;
-                LOGI("machine", "csc-e@%d/0: %s", card->slot,
-                     net_describe(n));
-            } else {
-                LOGI("machine", "csc-e@%d/0 at %08x (no packet backend)",
-                     card->slot,
-                     AGS_CSCE_BASE + (uint32_t)card->slot * AGS_CSCE_SIZE);
             }
         } else if (!strcmp(card->model, "csc-mci")) {
             bus_add_io(ags_mci_region(card->slot, ags_card_n_ports(card)));
@@ -318,13 +309,35 @@ static int init_ags_devices(void)
                     return -1;
                 ags_mci_attach(card->slot, p, n);
                 mci_nets[card->slot][p] = n;
-                LOGI("machine", "csc-mci@%d/%d: %s", card->slot, p,
-                     net_describe(n));
             }
         } else {
             LOGE("machine", "unknown card model '%s' (validated already?)",
                  card->model);
             return -1;
+        }
+    }
+
+    /* One line per fitted card and port, named as --card spells them,
+     * so a forgotten cable is visible at start-up. An empty cage says so. */
+    if (cfg.ags.n_cards == 0) {
+        LOGI("machine", "no cards fitted");
+    } else {
+        for (int i = 0; i < cfg.ags.n_cards; i++) {
+            const ags_card *card = &cfg.ags.cards[i];
+            if (!strcmp(card->model, "nvram")) {
+                LOGI("machine", "%s@%d: %s", card->model, card->slot,
+                     cfg.nvram_path ? cfg.nvram_path : "no file");
+            } else if (!strcmp(card->model, "csc-e")) {
+                LOGI("machine", "%s@%d/%s: %s", card->model, card->slot,
+                     ags_port_name(card, 0),
+                     net_describe(csce_nets[card->slot]));
+            } else if (!strcmp(card->model, "csc-mci")) {
+                int nports = ags_card_n_ports(card);
+                for (int p = 0; p < nports; p++)
+                    LOGI("machine", "%s@%d/%s: %s", card->model, card->slot,
+                         ags_port_name(card, p),
+                         net_describe(mci_nets[card->slot][p]));
+            }
         }
     }
 
@@ -485,14 +498,16 @@ void machine_links_info(FILE *fp)
         for (int i = 0; i < cfg.ags.n_cards; i++) {
             const ags_card *c = &cfg.ags.cards[i];
             if (!strcmp(c->model, "csc-e")) {
-                fprintf(fp, "csc-e@%d/0       CSC-E: %s\n",
-                        c->slot, net_describe(csce_nets[c->slot]));
+                fprintf(fp, "csc-e@%d/%s     CSC-E: %s\n",
+                        c->slot, ags_port_name(c, 0),
+                        net_describe(csce_nets[c->slot]));
                 any = true;
             } else if (!strcmp(c->model, "csc-mci")) {
                 int nports = ags_card_n_ports(c);
                 for (int p = 0; p < nports; p++) {
-                    fprintf(fp, "csc-mci@%d/%d    CSC-MCI: %s\n",
-                            c->slot, p, net_describe(mci_nets[c->slot][p]));
+                    fprintf(fp, "csc-mci@%d/%s   CSC-MCI: %s\n",
+                            c->slot, ags_port_name(c, p),
+                            net_describe(mci_nets[c->slot][p]));
                     any = true;
                 }
             }

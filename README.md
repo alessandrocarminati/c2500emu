@@ -29,7 +29,8 @@ hook refuses to publish Cisco images (`make check-ios` runs the same scan).
 
 For an AGS/CSC, the Multibus layout has an SCC console, and the cards are
 declared explicitly (only the declared ones are fitted): the 64 KB NVRAM card
-needs `--card nvram@0`; a CSC-E Ethernet card (`csc-e@0`..`csc-e@4`) is fitted
+is fitted by `--nvram FILE` (or `--card nvram@0`; `--card nvram` alone fits it
+with no file); a CSC-E Ethernet card (`csc-e@0`..`csc-e@4`) is fitted
 by `--card`, whose `eth=` key carries one Ethernet frame per `udp:`
 datagram (as `--eth0` on the 2500) or `eth=none`. A
 CSC-MCI synchronous serial controller (`csc-mci@0`..`csc-mci@7`, 2 serial
@@ -43,7 +44,7 @@ reach the AGS ROM and I/O addresses.
     cp ags-nvram.bin my-ags-nvram.bin
     ./c2500emu --platform csc2 --rom software/ags/bl/bl.4.1-4.bin \
                --ags-image software/ags/os/ags-iz-l-80-9.bin \
-               --card nvram@0 --card csc-e@0,eth=none \
+               --card csc-e@0,eth=none \
                --nvram my-ags-nvram.bin --confreg 0x2104
 
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`

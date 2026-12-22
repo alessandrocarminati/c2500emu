@@ -33,8 +33,9 @@ static void usage(FILE *fp)
 "                          or 16 when the --flash image needs it\n"
 "      --save-flash        write flash changes back to the --flash FILE on exit\n"
 "  -n, --nvram FILE        configuration NVRAM (2500: 32 KB X28C256 EEPROM;\n"
-"                          AGS: 64 KB Multibus NV RAM card); created if missing,\n"
-"                          writes are saved to FILE as they complete\n"
+"                          AGS: 64 KB Multibus NV RAM card, which --nvram alone\n"
+"                          fits); created if missing, writes are saved to FILE\n"
+"                          as they complete\n"
 "      --nvram-readonly    do not write EEPROM changes to the --nvram FILE\n"
 "      --confreg HEX       set the configuration register (NVRAM on the 2500,\n"
 "                          status register on the AGS):\n"
@@ -88,6 +89,8 @@ static void usage(FILE *fp)
 "                          csc-mci: synchronous serial, units 0-7, at\n"
 "                                   0x0210C000+unit*0x40 (2 serial channels)\n"
 "                          nvram: slot 0, configuration NVRAM at 0x020B0000\n"
+"                                   (--nvram FILE fits it; --card nvram alone\n"
+"                                   fits the card with no file)\n"
 "                          e.g. --card csc-e@0,eth=none,mac=02:00:00:00:00:0a\n"
 "                          The 2500 uses --eth0/--eth1/--serial0/--serial1\n"
 "                          and a plain --mac ADDR instead.\n"
@@ -446,13 +449,16 @@ int main(int argc, char **argv)
                 if (card_has_slot(card_sels[i]) == (pass == 0) &&
                     ags_declare_card(&cfg.ags, card_sels[i]) != 0)
                     return 1;
+        /* --nvram alone is enough to get the NVRAM card: fit it here so
+         * the validation below sees the whole cage. ags_declare_card splits its
+         * argument in place, so it needs a writable copy, not a string literal. */
+        if (cfg.nvram_path && !ags_card_find(&cfg.ags, "nvram", 0)) {
+            char nvram_sel[] = "nvram@0";
+            if (ags_declare_card(&cfg.ags, nvram_sel) != 0)
+                return 1;
+        }
         if (ags_hw_validate(&cfg.ags) != 0)
             return 1;
-        if (cfg.nvram_path && !ags_card_find(&cfg.ags, "nvram", 0)) {
-            fprintf(stderr, "--nvram on the AGS: the NVRAM card must be declared "
-                    "first (--card nvram@0)\n");
-            return 1;
-        }
     }
     if (!cfg.rom_path || optind != argc) {
         usage(stderr);

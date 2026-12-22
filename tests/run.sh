@@ -487,7 +487,7 @@ if [ -e "$AGS_ROM" ]; then
     cli_bad --platform ags --card foo@0                        # unknown model
     cli_bad --platform ags --card csc-e@0 --card csc-e@0       # duplicate card
     cli_bad --platform ags --card ,eth=none                    # model required
-    cli_bad --platform ags --card csc-e@0 --nvram "$TMPDIR_T/cli-nvram.bin"  # --nvram without nvram@0
+    cli_good --platform ags --card csc-e@0 --nvram "$TMPDIR_T/cli-nvram.bin"  # --nvram fits the card
     cli_bad --platform ags --card csc-e@0,eth=tap:tap0         # CSC-E: none or udp: only
     cli_bad --platform ags --card nvram@0,eth=none             # nvram has no ports
     cli_bad --platform ags --card nvram@0,mac=02:00:00:00:00:02  # nvram has no ports
@@ -567,8 +567,8 @@ if [ -e "$AGS_ROM" ]; then
     out=$(printf 'link\nq\n' |
         $EMU --platform ags -q -d -r "$AGS_ROM" --max-cycles 100000 \
             --card csc-e --card csc-e@0 2>&1)
-    printf '%s\n' "$out" | grep -q 'csc-e@0/0' || keys_fail=1
-    printf '%s\n' "$out" | grep -q 'csc-e@1/0' || keys_fail=1
+    printf '%s\n' "$out" | grep -q 'csc-e@0/eth' || keys_fail=1
+    printf '%s\n' "$out" | grep -q 'csc-e@1/eth' || keys_fail=1
     keys_bad --platform ags --card csc-e,eth=                       # empty value
     keys_bad --platform ags --card csc-e,s0=none                    # not a csc-e port
     keys_bad --platform ags --card csc-mci,mac=02:00:00:00:00:0a    # mac is csc-e only
@@ -587,7 +587,7 @@ if [ -e "$AGS_ROM" ]; then
     # Every CSC-E gets its own default MAC (02:00:00:00:SS:01, SS =
     # slot) so two cards are distinguishable, and the messages name ports
     # with their command-line selector. csc-e@0 and csc-e@1 must differ;
-    # the link table names csc-e@1/0 and csc-mci@1/1. The MACs sit at the
+    # the link table names csc-e@1/eth and csc-mci@1/s1. The MACs sit at the
     # CSC-E address ROM (+0x400): slot 0 at 0x02102400, slot 1 at 0x02104400.
     out=$(printf '%s\n' \
         'x 2102400 8' \
@@ -600,7 +600,7 @@ if [ -e "$AGS_ROM" ]; then
     ident_nospace=$(printf '%s\n' "$out" | tr -d ' ')
     ident_fail=0
     [ $rc -eq 0 ] || ident_fail=1
-    for pat in 020000000001 020000000101 'csc-e@1/0' 'csc-mci@1/1'; do
+    for pat in 020000000001 020000000101 'csc-e@1/eth' 'csc-mci@1/s1'; do
         case "$ident_nospace" in
             *"$pat"*) ;;
             *) echo "  ags-card-identity: missing $pat"; ident_fail=1 ;;
@@ -612,6 +612,42 @@ if [ -e "$AGS_ROM" ]; then
     else
         echo "FAIL ags-card-identity; last output:"
         printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+    # --nvram alone fits the NVRAM card, and the start-up log names every
+    # fitted card and port as --card spells them, so a forgotten cable is
+    # visible at start-up. Run without -q so the LOGI lines reach stderr.
+    list_fail=0
+    list_nvram="$TMPDIR_T/list-nvram.bin"
+    rm -f "$list_nvram"
+    out=$($EMU --platform ags -r "$AGS_ROM" --max-cycles 1 \
+        --nvram "$list_nvram" --card csc-mci,s0=udp:0:127.0.0.1:9 2>&1 </dev/null)
+    rc=$?
+    [ $rc -eq 0 ] || { echo "  ags-card-list: exit $rc with --nvram + csc-mci"; list_fail=1; }
+    printf '%s\n' "$out" | grep -q 'nvram@0: ' ||
+        { echo "  ags-card-list: no nvram@0 line"; list_fail=1; }
+    printf '%s\n' "$out" | grep -q 'csc-mci@0/s0: ' ||
+        { echo "  ags-card-list: no csc-mci@0/s0 line"; list_fail=1; }
+    printf '%s\n' "$out" | grep -q 'csc-mci@0/s1: not connected' ||
+        { echo "  ags-card-list: no csc-mci@0/s1: not connected line"; list_fail=1; }
+    # no cards at all: the log says so
+    out=$($EMU --platform ags -r "$AGS_ROM" --max-cycles 1 2>&1 </dev/null)
+    rc=$?
+    [ $rc -eq 0 ] || { echo "  ags-card-list: exit $rc with no cards"; list_fail=1; }
+    printf '%s\n' "$out" | grep -q 'no cards fitted' ||
+        { echo "  ags-card-list: no 'no cards fitted' line"; list_fail=1; }
+    # --nvram with --card nvram fits ONE card, not two (no duplicate error)
+    out=$($EMU --platform ags -r "$AGS_ROM" --max-cycles 1 \
+        --nvram "$list_nvram" --card nvram 2>&1 </dev/null)
+    rc=$?
+    [ $rc -eq 0 ] || { echo "  ags-card-list: exit $rc with --nvram --card nvram"; list_fail=1; }
+    n=$(printf '%s\n' "$out" | grep -c 'nvram@0: ')
+    [ "$n" -eq 1 ] || { echo "  ags-card-list: $n nvram@0 lines (want 1)"; list_fail=1; }
+    if [ $list_fail -eq 0 ]; then
+        echo "PASS ags-card-list"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-card-list (see above)"
         fail=$((fail + 1))
     fi
     # A snapshot records the machine identity (platform, AGS variant and
