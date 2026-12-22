@@ -332,10 +332,12 @@ int ags_hw_validate(const ags_hw *hw)
                                                               : "serial");
                     return -1;
                 }
-                /* the CSC-E has no packet backend yet: only none */
-                if (pt->spec && strcmp(pt->spec, "none") != 0) {
-                    fprintf(stderr, "%s@%d port %d: no packet backend; use "
-                            "none\n", c->model, c->slot, p);
+                /* The CSC-E carries a UDP frame backend or none; tap: is
+                 * not wired for it. */
+                if (pt->spec && strcmp(pt->spec, "none") != 0 &&
+                    strncmp(pt->spec, "udp:", 4) != 0) {
+                    fprintf(stderr, "%s@%d port %d: use none or udp:\n",
+                            c->model, c->slot, p);
                     return -1;
                 }
             }

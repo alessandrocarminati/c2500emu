@@ -39,6 +39,7 @@ static uint8_t  *ags_img;       /* PROM1 system image (--ags-image) */
 static netdev   *nets[2];
 static netdev   *serials[2];
 static netdev   *mci_nets[AGS_MCI_UNITS][AGS_MCI_MAX_CHAN];
+static netdev   *csce_nets[AGS_CSC_E_SLOTS];
 static uint32_t  rom_size;
 static FILE     *trace_fp;
 static uint64_t  total_cycles;
@@ -283,8 +284,21 @@ static int init_ags_devices(void)
             else
                 ags_csce_default_mac(card->slot, mac);
             bus_add_io(ags_csce_region(card->slot, mac));
-            LOGI("machine", "csc-e@%d/0 at %08x (no packet backend)",
-                 card->slot, AGS_CSCE_BASE + (uint32_t)card->slot * AGS_CSCE_SIZE);
+            if (p->spec) {
+                /* One Ethernet frame per UDP datagram (the LANCE contract),
+                 * or a "none" backend that leaves the card unwired. */
+                netdev *n = net_open(p->spec);
+                if (!n)
+                    return -1;
+                ags_csce_attach(card->slot, n);
+                csce_nets[card->slot] = n;
+                LOGI("machine", "csc-e@%d/0: %s", card->slot,
+                     net_describe(n));
+            } else {
+                LOGI("machine", "csc-e@%d/0 at %08x (no packet backend)",
+                     card->slot,
+                     AGS_CSCE_BASE + (uint32_t)card->slot * AGS_CSCE_SIZE);
+            }
         } else if (!strcmp(card->model, "csc-mci")) {
             bus_add_io(ags_mci_region(card->slot, ags_card_n_ports(card)));
             /* The serial backends (--serial csc-mci@N/PORT=...) carry the data
@@ -471,8 +485,8 @@ void machine_links_info(FILE *fp)
         for (int i = 0; i < cfg.ags.n_cards; i++) {
             const ags_card *c = &cfg.ags.cards[i];
             if (!strcmp(c->model, "csc-e")) {
-                fprintf(fp, "csc-e@%d/0       CSC-E, not connected "
-                        "(no packet backend)\n", c->slot);
+                fprintf(fp, "csc-e@%d/0       CSC-E: %s\n",
+                        c->slot, net_describe(csce_nets[c->slot]));
                 any = true;
             } else if (!strcmp(c->model, "csc-mci")) {
                 int nports = ags_card_n_ports(c);
@@ -568,6 +582,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         lance_poll_rx();
         hd64570_poll_rx();
         ags_mci_poll();
+        ags_csce_poll();
         switch (console_poll()) {
         case CONS_QUIT:
             return STOP_QUIT;
@@ -673,6 +688,10 @@ void machine_shutdown(void)
             net_close(mci_nets[i][p]);
             mci_nets[i][p] = NULL;
         }
+    for (int i = 0; i < AGS_CSC_E_SLOTS; i++) {
+        net_close(csce_nets[i]);
+        csce_nets[i] = NULL;
+    }
     bus_free();
 }
 
