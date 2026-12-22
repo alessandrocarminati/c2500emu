@@ -258,7 +258,8 @@ static int init_ags_devices(void)
      * nvram@0 is the NVRAM card at 0x020B0000; csc-e@N the CSC-E Ethernet at
      * 0x02102000 + N*0x2000 (the 3COM slots); csc-mci@N the CSC-MCI
      * synchronous serial controller at 0x0210C000 + N*0x40. An
-     * Ethernet port keeps its declared MAC, else the card default for unit 0. */
+     * Ethernet port keeps its declared MAC, else the card default for its
+     * slot. */
     for (int i = 0; i < cfg.ags.n_cards; i++) {
         const ags_card *card = &cfg.ags.cards[i];
         if (!strcmp(card->model, "nvram")) {
@@ -280,10 +281,10 @@ static int init_ags_devices(void)
             if (p->has_mac)
                 memcpy(mac, p->mac, sizeof mac);
             else
-                ags_csce_default_mac(0, mac);
+                ags_csce_default_mac(card->slot, mac);
             bus_add_io(ags_csce_region(card->slot, mac));
-            LOGI("machine", "CSC-E Ethernet0 at %08x (no packet backend)",
-                 AGS_CSCE_BASE + (uint32_t)card->slot * AGS_CSCE_SIZE);
+            LOGI("machine", "csc-e@%d/0 at %08x (no packet backend)",
+                 card->slot, AGS_CSCE_BASE + (uint32_t)card->slot * AGS_CSCE_SIZE);
         } else if (!strcmp(card->model, "csc-mci")) {
             bus_add_io(ags_mci_region(card->slot, ags_card_n_ports(card)));
             /* The serial backends (--serial csc-mci@N/PORT=...) carry the data
@@ -303,7 +304,8 @@ static int init_ags_devices(void)
                     return -1;
                 ags_mci_attach(card->slot, p, n);
                 mci_nets[card->slot][p] = n;
-                LOGI("machine", "CSC-MCI Serial%d: %s", p, net_describe(n));
+                LOGI("machine", "csc-mci@%d/%d: %s", card->slot, p,
+                     net_describe(n));
             }
         } else {
             LOGE("machine", "unknown card model '%s' (validated already?)",
@@ -469,14 +471,14 @@ void machine_links_info(FILE *fp)
         for (int i = 0; i < cfg.ags.n_cards; i++) {
             const ags_card *c = &cfg.ags.cards[i];
             if (!strcmp(c->model, "csc-e")) {
-                fprintf(fp, "Ethernet0  CSC-E slot %d, not connected "
+                fprintf(fp, "csc-e@%d/0       CSC-E, not connected "
                         "(no packet backend)\n", c->slot);
                 any = true;
             } else if (!strcmp(c->model, "csc-mci")) {
                 int nports = ags_card_n_ports(c);
                 for (int p = 0; p < nports; p++) {
-                    fprintf(fp, "Serial%d    CSC-MCI unit %d port %d: %s\n",
-                            p, c->slot, p, net_describe(mci_nets[c->slot][p]));
+                    fprintf(fp, "csc-mci@%d/%d    CSC-MCI: %s\n",
+                            c->slot, p, net_describe(mci_nets[c->slot][p]));
                     any = true;
                 }
             }

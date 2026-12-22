@@ -68,11 +68,11 @@ static void write16(void *opaque, uint32_t off, uint16_t v)
     }
 }
 
-void ags_csce_default_mac(int unit, uint8_t mac[6])
+void ags_csce_default_mac(int slot, uint8_t mac[6])
 {
     memset(mac, 0, 6);
     mac[0] = 0x02;          /* locally administered */
-    mac[4] = (uint8_t)unit; /* the penultimate byte counts the unit */
+    mac[4] = (uint8_t)slot; /* the penultimate byte counts the slot */
     mac[5] = 1;
 }
 

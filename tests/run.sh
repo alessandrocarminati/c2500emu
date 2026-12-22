@@ -403,6 +403,36 @@ if [ -e "$AGS_ROM" ]; then
         echo "FAIL ags-card-cli (see above)"
         fail=$((fail + 1))
     fi
+    # Every CSC-E gets its own default MAC (02:00:00:00:SS:01, SS =
+    # slot) so two cards are distinguishable, and the messages name ports
+    # with their command-line selector. csc-e@0 and csc-e@1 must differ;
+    # the link table names csc-e@1/0 and csc-mci@1/1. The MACs sit at the
+    # CSC-E address ROM (+0x400): slot 0 at 0x02102400, slot 1 at 0x02104400.
+    out=$(printf '%s\n' \
+        'x 2102400 8' \
+        'x 2104400 8' \
+        'link' \
+        'q' |
+        $EMU --platform ags -q -d -r "$AGS_ROM" --max-cycles 100000 \
+            --card csc-e@0 --card csc-e@1 --card csc-mci@1 2>&1)
+    rc=$?
+    ident_nospace=$(printf '%s\n' "$out" | tr -d ' ')
+    ident_fail=0
+    [ $rc -eq 0 ] || ident_fail=1
+    for pat in 020000000001 020000000101 'csc-e@1/0' 'csc-mci@1/1'; do
+        case "$ident_nospace" in
+            *"$pat"*) ;;
+            *) echo "  ags-card-identity: missing $pat"; ident_fail=1 ;;
+        esac
+    done
+    if [ $ident_fail -eq 0 ]; then
+        echo "PASS ags-card-identity"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-card-identity; last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
 fi
 
 # monitor: breakpoint, watchpoint and snapshot round trip

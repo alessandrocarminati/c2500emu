@@ -16,7 +16,7 @@
 const io_region *ags_csce_region(int slot, const uint8_t mac[6]);
 /* Default MAC of CSC-E unit `u`: 02:00:00:00:00:01 for unit 0, the
  * penultimate byte counting the unit. */
-void ags_csce_default_mac(int unit, uint8_t mac[6]);
+void ags_csce_default_mac(int slot, uint8_t mac[6]);
 void ags_csce_reset(void);
 void ags_csce_state(state *s);
 
