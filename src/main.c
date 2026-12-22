@@ -20,7 +20,7 @@ static void usage(FILE *fp)
 "\n"
 "Platform:\n"
 "      --platform NAME     emulated machine: c2500 (default), ags (= csc2),\n"
-"                          or an AGS/CSC board variant: csc1, csc2, csc3, csc4\n"
+"                          or an AGS/CSC board variant: csc2, csc3, csc4\n"
 "                          (AGS: Multibus layout, SCC console; hardware partial)\n"
 "\n"
 "Images:\n"
@@ -77,7 +77,7 @@ static void usage(FILE *fp)
 "                          datagram; point two emulators at each other). The\n"
 "                          2500's ports are fixed; the AGS uses --card below\n"
 "\n"
-"AGS cards (Multibus cage; --platform ags/csc1..csc4 only):\n"
+"AGS cards (Multibus cage; --platform ags/csc2..csc4 only):\n"
 "      --card MODEL@SLOT     fit a Multibus card (repeatable). Models:\n"
 "                          csc-e: Ethernet, slots 0-4, at 0x02102000+slot*0x2000\n"
 "                          csc-mci: synchronous serial, units 0-7, at\n"
@@ -231,6 +231,15 @@ int main(int argc, char **argv)
     while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:dvqh", opts, NULL)) != -1) {
         switch (c) {
         case OPT_PLATFORM: {
+            /* csc1 is a 68000: its 24 address bits cannot reach the AGS ROM
+             * and I/O, so it would run through empty RAM. Refuse it; the
+             * deferred csc1 boot task still needs AGS_CSC1 and the
+             * 68000 case in cpu.c, which stay. */
+            if (!strcmp(optarg, "csc1")) {
+                fprintf(stderr, "--platform csc1: not supported yet (a 68000 "
+                                "cannot reach the AGS ROM and I/O addresses)\n");
+                return 1;
+            }
             static const struct {
                 const char    *name;
                 enum emu_platform plat;
@@ -238,7 +247,6 @@ int main(int argc, char **argv)
             } plats[] = {
                 { "c2500", PLATFORM_C2500, AGS_CSC2 },
                 { "ags",   PLATFORM_AGS,   AGS_CSC2 },
-                { "csc1",  PLATFORM_AGS,   AGS_CSC1 },
                 { "csc2",  PLATFORM_AGS,   AGS_CSC2 },
                 { "csc3",  PLATFORM_AGS,   AGS_CSC3 },
                 { "csc4",  PLATFORM_AGS,   AGS_CSC4 },
@@ -252,7 +260,7 @@ int main(int argc, char **argv)
                     break;
                 }
             if (!ok) {
-                fprintf(stderr, "--platform: c2500, ags (=csc2), csc1, csc2, csc3, csc4\n");
+                fprintf(stderr, "--platform: c2500, ags (=csc2), csc2, csc3, csc4\n");
                 return 1;
             }
             break;

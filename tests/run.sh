@@ -378,6 +378,7 @@ if [ -e "$AGS_ROM" ]; then
             cli_fail=1
         fi
     }
+    cli_bad --platform csc1                               # 68000, not supported yet
     cli_bad --platform ags --card csc-e@5                      # slot out of range
     cli_bad --platform ags --card csc-e@-1                     # not decimal
     cli_bad --platform ags --card nvram@1                      # nvram has one slot

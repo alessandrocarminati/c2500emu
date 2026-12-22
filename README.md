@@ -33,7 +33,9 @@ needs `--card nvram@0`; a CSC-E Ethernet card (`csc-e@0`..`csc-e@4`, register/
 buffer model only, no packet backend) is fitted by its `--ethernet` option. A
 CSC-MCI synchronous serial controller (`csc-mci@0`..`csc-mci@7`, 2 serial
 channels per unit) is fitted by `--card csc-mci@0`; GS creates the serial
-interfaces, but their data path is not emulated yet.
+interfaces, but their data path is not emulated yet. The CSC1 board variant
+(`--platform csc1`, a 68000) is not supported yet: its 24 address bits cannot
+reach the AGS ROM and I/O addresses.
 `ags-nvram.bin` holds a configuration with Ethernet0 at `172.16.1.1/24`; use
 `--confreg 0x2104` to try network boot and fall back to the PROM1 system image:
 
