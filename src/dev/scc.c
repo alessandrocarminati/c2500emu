@@ -28,8 +28,9 @@
  * Differences from the real chip:
  *  - no baud-rate timing: characters move instantly (as in duart.c), so the
  *    BRG and the channel counter/timers are stored but not run;
- *  - channel A is the console (host stdio/telnet); channel B's registers
- *    work but nothing is wired to it (like the 2500 DUART's aux port);
+ *  - channel A is the console (host stdio/telnet); channel B is the AUX
+ *    line, wired to the --aux TCP byte stream: TX leaves via
+ *    auxline_putc and RX drains auxline_getc, both dropped with no client;
  *  - interrupts are delivered: the AGS takes them vectored (vector from ivr,
  *    the UART IRQ vectors 1-8 = 0x40-0x47). scc.c drives an IPL-5 level
  *    source and registers a vector provider with the intc, so c2500_int_ack
@@ -47,6 +48,7 @@
 #include "scc.h"
 #include "../state.h"
 #include "../intc.h"
+#include "../host/auxline.h"
 #include "../host/console.h"
 
 #define CMR2_LOOP   0x80
@@ -231,6 +233,8 @@ static void tx_write(struct channel *c, uint8_t v)
     }
     if (c == &d.ch[0])
         console_putc(v);             /* channel A = console; leaves at once */
+    else
+        auxline_putc(v);             /* channel B = AUX line */
 }
 
 static void ccr_write(struct channel *c, uint8_t v)
@@ -337,12 +341,21 @@ static void scc_write8(void *o, uint32_t off, uint8_t v)
 void scc_advance(uint64_t cycles)
 {
     struct channel *a = &d.ch[0];
+    struct channel *b = &d.ch[1];
     int ch;
     bool pushed = false;
 
     (void)cycles;   /* no baud-rate timing: input moves when the guest reads */
     while (a->rx_en && a->fifo_n < FIFO_DEPTH && (ch = console_getc()) >= 0) {
         rx_push(a, (uint8_t)ch);
+        pushed = true;
+    }
+    /* Channel B is the AUX line: accept a waiting client, then move
+     * its bytes into channel B's FIFO. Without --aux (or without a client)
+     * auxline_connected/getc are no-ops, so channel B stays empty as before. */
+    auxline_connected();
+    while (b->rx_en && b->fifo_n < FIFO_DEPTH && (ch = auxline_getc()) >= 0) {
+        rx_push(b, (uint8_t)ch);
         pushed = true;
     }
     if (pushed)

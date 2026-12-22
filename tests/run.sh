@@ -371,6 +371,42 @@ if [ -z "$QUICK" ]; then
     fi
 fi
 
+# AGS AUX data path: GS 8.0(9) line 1 (AUX, SCC channel B) carries
+# bytes both ways with a --aux TCP client. The console opens the reverse
+# connection (telnet 172.16.1.1 2001, which GS maps to line 1), then a
+# FROMAUX marker (console -> client) and a TOAUX marker (client -> console)
+# must each arrive at the other end. Slow (full GS boot), so QUICK skips it.
+if [ -z "$QUICK" ]; then
+    AGS_AUX_ROM=software/ags/bl/bl.4.1-4.bin
+    AGS_AUX_IMG=software/ags/os/ags-iz-l-80-9.bin
+    missing=
+    for image in "$AGS_AUX_ROM" "$AGS_AUX_IMG"; do
+        if [ ! -e "$image" ]; then
+            missing=$image
+            break
+        fi
+    done
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP ags-aux (missing python3)"
+        skip=$((skip + 1))
+    elif [ -n "$missing" ]; then
+        echo "SKIP ags-aux (missing $missing)"
+        skip=$((skip + 1))
+    else
+        out=$(timeout -k 10s 500s python3 -I tests/ags_aux.py "$EMU" \
+            "$AGS_AUX_ROM" "$AGS_AUX_IMG" 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ]; then
+            echo "PASS ags-aux"
+            pass=$((pass + 1))
+        else
+            echo "FAIL ags-aux (exit $rc):"
+            printf '%s\n' "$out" | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    fi
+fi
+
 # AGS CSC-E Ethernet end-to-end: GS 8.0(9) with Ethernet 0 on a
 # UDP backend; a host peer ARP-resolves it and pings it (56 and 1400 bytes), a
 # ping to a foreign MAC is dropped by the card's address filter, and --decnet
