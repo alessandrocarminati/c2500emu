@@ -7,6 +7,10 @@ cd "$(dirname "$0")/.." || exit 1
 EMU=./c2500emu
 ROM=software/2500/bl/BL.c2511.bin
 COOKIE=software/NVRAM.cookie.bin
+# The 2500 IOS test images: the same blobs the old top-level ios10.3.9 and
+# ios12.1.18 aliases referred to.
+IOS103=software/2500/os/c2500-i-l.103-9.bin
+IOS121=software/2500/os/c2500-i-lx.121-18.bin
 # The EEPROM file is written as the router writes it: each run gets a fresh
 # copy of the repo image, so tests neither change it nor affect each other.
 NVRAM_SRC=nvram.bin
@@ -65,21 +69,21 @@ run rom-16mb     500000000  "2500 processor with 16384 Kbytes of main memory" -m
 run rxboot-prompt 3000000000 "Press RETURN to get started!" -c "$COOKIE" -n "$NVRAM"
 run confreg-rommon 200000000 "$(printf 'main memory\r\n>')" --confreg 2100 -c "$COOKIE" -n "$NVRAM"
 run ios-flash-id 2000000000 "8192K bytes of processor board System flash (Read ONLY)" \
-    -c "$COOKIE" -n "$NVRAM" -f software/ios10.3.9.bin
+    -c "$COOKIE" -n "$NVRAM" -f "$IOS103"
 if [ -z "$QUICK" ]; then
     run ios-10.3.9   4000000000 "Press RETURN to get started!" \
-        -c "$COOKIE" -n "$NVRAM" -f software/ios10.3.9.bin
+        -c "$COOKIE" -n "$NVRAM" -f "$IOS103"
     # a fast timer makes Ethernet0 interrupt early: hung when its reg3 bit was wrong
     run ios-12.1-2514 8000000000 "initial configuration dialog?" --board 2514 -m 16 \
-        --timer-div 1 --confreg 0x2142 -c "$COOKIE" -f software/ios12.1.18.bin
+        --timer-div 1 --confreg 0x2142 -c "$COOKIE" -f "$IOS121"
     # no --cookie: built from the command line
     run cookie-from-cmdline 4000000000 "Processor board serial number 87654321" \
-        --mac 0000.0c44.5566 --serial-number 87654321 --confreg 2102 -n "$NVRAM" -f software/ios10.3.9.bin
+        --mac 0000.0c44.5566 --serial-number 87654321 --confreg 2102 -n "$NVRAM" -f "$IOS103"
     # raw Cisco image (no flash file header) needing two 8 MB flash SIMMs
     run ios-12.2-16mb-flash 10000000000 "16384K bytes of processor board System flash" \
         --board 2514 -m 16 --confreg 0x2102 -c "$COOKIE" -f software/2500/os/c2500-js-l.122-32.bin
     run confreg-ignore-config 4000000000 "initial configuration dialog?" \
-        --confreg 0x2142 -c "$COOKIE" -n "$NVRAM" -f software/ios10.3.9.bin
+        --confreg 0x2142 -c "$COOKIE" -n "$NVRAM" -f "$IOS103"
 fi
 
 # AGS: the 8.0(9) boot ROM prints its banner through the SCN68562 SCC console
@@ -388,8 +392,14 @@ if [ -e "$ROM" ] && [ -e "$COOKIE" ]; then
 fi
 
 # Ethernet: ping both ways through the UDP backend (needs python3)
-if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios10.3.9.bin ]; then
-    if python3 -I tests/netpeer.py "$EMU" "$ROM" "$COOKIE" software/ios10.3.9.bin >/dev/null 2>&1; then
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP ethernet-ping (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS103" ]; then
+        echo "SKIP ethernet-ping (missing $IOS103)"
+        skip=$((skip + 1))
+    elif python3 -I tests/netpeer.py "$EMU" "$ROM" "$COOKIE" "$IOS103" >/dev/null 2>&1; then
         echo "PASS ethernet-ping"
         pass=$((pass + 1))
     else
@@ -399,8 +409,14 @@ if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios10.3.9.b
 fi
 
 # 2514 Ethernet1 (reg3 bit 4, 2E2T level-4 wrapper)
-if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios12.1.18.bin ]; then
-    if python3 -I tests/netpeer.py "$EMU" "$ROM" "$COOKIE" software/ios12.1.18.bin 1 --board 2514 >/dev/null 2>&1; then
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP ethernet1-ping-2514 (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS121" ]; then
+        echo "SKIP ethernet1-ping-2514 (missing $IOS121)"
+        skip=$((skip + 1))
+    elif python3 -I tests/netpeer.py "$EMU" "$ROM" "$COOKIE" "$IOS121" 1 --board 2514 >/dev/null 2>&1; then
         echo "PASS ethernet1-ping-2514"
         pass=$((pass + 1))
     else
@@ -410,8 +426,14 @@ if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios12.1.18.
 fi
 
 # Configuration EEPROM: write memory / config-register survive a restart
-if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios10.3.9.bin ]; then
-    if python3 -I tests/nvrampersist.py "$EMU" "$ROM" "$COOKIE" software/ios10.3.9.bin >/dev/null 2>&1; then
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP nvram-persist (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS103" ]; then
+        echo "SKIP nvram-persist (missing $IOS103)"
+        skip=$((skip + 1))
+    elif python3 -I tests/nvrampersist.py "$EMU" "$ROM" "$COOKIE" "$IOS103" >/dev/null 2>&1; then
         echo "PASS nvram-persist"
         pass=$((pass + 1))
     else
@@ -443,34 +465,47 @@ if command -v python3 >/dev/null && [ -x ./udpswitch ]; then
         echo "FAIL udpswitch-vlan-unit (run tests/udpswitch_vlan_unit.py by hand for details)"
         fail=$((fail + 1))
     fi
-    if [ -z "$QUICK" ] && [ -e software/ios10.3.9.bin ]; then
-        if python3 -I tests/switch3.py "$EMU" ./udpswitch "$ROM" software/ios10.3.9.bin >/dev/null 2>&1; then
-            echo "PASS switch3"
-            pass=$((pass + 1))
+    if [ -z "$QUICK" ]; then
+        if [ ! -e "$IOS103" ]; then
+            for name in switch3 framerelay vlanfr; do
+                echo "SKIP $name (missing $IOS103)"
+                skip=$((skip + 1))
+            done
         else
-            echo "FAIL switch3 (run tests/switch3.py by hand for details)"
-            fail=$((fail + 1))
-        fi
-        if python3 -I tests/framerelay.py "$EMU" ./udpswitch "$ROM" software/ios10.3.9.bin >/dev/null 2>&1; then
-            echo "PASS framerelay"
-            pass=$((pass + 1))
-        else
-            echo "FAIL framerelay (run tests/framerelay.py by hand for details)"
-            fail=$((fail + 1))
-        fi
-        if python3 -I tests/vlanfr.py "$EMU" ./udpswitch "$ROM" software/ios10.3.9.bin >/dev/null 2>&1; then
-            echo "PASS vlanfr"
-            pass=$((pass + 1))
-        else
-            echo "FAIL vlanfr (run tests/vlanfr.py by hand for details)"
-            fail=$((fail + 1))
+            if python3 -I tests/switch3.py "$EMU" ./udpswitch "$ROM" "$IOS103" >/dev/null 2>&1; then
+                echo "PASS switch3"
+                pass=$((pass + 1))
+            else
+                echo "FAIL switch3 (run tests/switch3.py by hand for details)"
+                fail=$((fail + 1))
+            fi
+            if python3 -I tests/framerelay.py "$EMU" ./udpswitch "$ROM" "$IOS103" >/dev/null 2>&1; then
+                echo "PASS framerelay"
+                pass=$((pass + 1))
+            else
+                echo "FAIL framerelay (run tests/framerelay.py by hand for details)"
+                fail=$((fail + 1))
+            fi
+            if python3 -I tests/vlanfr.py "$EMU" ./udpswitch "$ROM" "$IOS103" >/dev/null 2>&1; then
+                echo "PASS vlanfr"
+                pass=$((pass + 1))
+            else
+                echo "FAIL vlanfr (run tests/vlanfr.py by hand for details)"
+                fail=$((fail + 1))
+            fi
         fi
     fi
 fi
 
 # Cable hot-plug from the monitor (Ctrl-] d, link serial0 ...)
-if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios10.3.9.bin ]; then
-    if python3 -I tests/hotplug.py "$EMU" "$ROM" "$COOKIE" software/ios10.3.9.bin >/dev/null 2>&1; then
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP hotplug (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS103" ]; then
+        echo "SKIP hotplug (missing $IOS103)"
+        skip=$((skip + 1))
+    elif python3 -I tests/hotplug.py "$EMU" "$ROM" "$COOKIE" "$IOS103" >/dev/null 2>&1; then
         echo "PASS hotplug"
         pass=$((pass + 1))
     else
@@ -480,8 +515,14 @@ if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios10.3.9.b
 fi
 
 # Serial: two 2501s back to back over HDLC (needs python3)
-if [ -z "$QUICK" ] && command -v python3 >/dev/null && [ -e software/ios10.3.9.bin ]; then
-    if python3 -I tests/serialpair.py "$EMU" "$ROM" "$COOKIE" software/ios10.3.9.bin >/dev/null 2>&1; then
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP serial-pair (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS103" ]; then
+        echo "SKIP serial-pair (missing $IOS103)"
+        skip=$((skip + 1))
+    elif python3 -I tests/serialpair.py "$EMU" "$ROM" "$COOKIE" "$IOS103" >/dev/null 2>&1; then
         echo "PASS serial-pair"
         pass=$((pass + 1))
     else
