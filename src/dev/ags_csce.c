@@ -7,19 +7,50 @@
 #include <stdio.h>
 #include <string.h>
 #include "ags_csce.h"
+#include "../intc.h"
 
 enum { CSR = 0, BACKOFF = 2, AROM = 0x400, ARAM = 0x600, TX = 0x800 };
-enum { RESET = 0x0100, ADDRESS = 0x0800, TRANSMIT = 0x2000,
-       RECEIVE_A = 0x4000, RECEIVE_B = 0x8000 };
+/* CSR bits. For the buffer ownership bits (ADDRESS/AMSW, TRANSMIT/TBSW,
+ * RECEIVE_A/B = ABSW/BBSW) a 1 means the card owns that memory and it clears
+ * the bit when done; the CPU cannot take it back by writing 0. */
+enum { RESET = 0x0100, JAM = 0x1000, ADDRESS = 0x0800, TRANSMIT = 0x2000,
+       RECEIVE_A = 0x4000, RECEIVE_B = 0x8000, BINT = 0x0080, AINT = 0x0040,
+       TINT = 0x0020, JINT = 0x0010 };
 #define BANK_SIZE AGS_CSCE_SIZE
 
 static uint8_t bank[AGS_CSCE_SLOTS][BANK_SIZE];
 static bool    fitted[AGS_CSCE_SLOTS];
+static netdev *net[AGS_CSCE_SLOTS];    /* packet backend per slot */
+
+/* The line follows the CSR at all times: GS 8.0(9)'s handler clears BINT/AINT
+ * while it works, so a stale assertion would stall it. Level 4, autovector;
+ * one source shared by
+ * every fitted slot. */
+static void update_irq(void)
+{
+    bool on = false;
+    for (int i = 0; i < AGS_CSCE_SLOTS; i++) {
+        if (!fitted[i])
+            continue;
+        uint16_t c = be16(bank[i]);
+        if (((c & BINT) && !(c & RECEIVE_B)) || ((c & AINT) && !(c & RECEIVE_A)) ||
+            ((c & TINT) && !(c & TRANSMIT)) || ((c & JINT) && (c & JAM)))
+            on = true;
+    }
+    intc_set_line(IRQ_LEVEL_LANCE, IRQ_SRC_CSCE, on);
+}
 
 void ags_csce_reset(void)
 {
     for (int i = 0; i < AGS_CSCE_SLOTS; i++)
         memset(bank[i], 0, 4);      /* CSR and backoff; the MAC stays */
+    update_irq();
+}
+
+void ags_csce_attach(int slot, netdev *n)
+{
+    if (slot >= 0 && slot < AGS_CSCE_SLOTS)
+        net[slot] = n;
 }
 
 static uint8_t *slot_bank(void *opaque) { return bank[(intptr_t)opaque]; }
@@ -29,21 +60,39 @@ static uint8_t read8(void *opaque, uint32_t off)
     return off < BANK_SIZE ? slot_bank(opaque)[off] : 0xff;
 }
 
-static void write_csr(uint8_t *b, uint16_t v, uint16_t mask)
+static void write_csr(int slot, uint16_t v, uint16_t mask)
 {
+    uint8_t *b = bank[slot];
     if (v & RESET) {
-        memset(b, 0, 4);
+        memset(b, 0, 4);          /* CSR and backoff; the MAC stays */
         LOGD("csce", "reset");
+        update_irq();
         return;
     }
-    /* A zero in a buffer-ownership bit is not a request to take it back.
-     * In particular, never return TX to the CPU as a successful send. */
+    /* A zero in a buffer-ownership bit is not a request to take it back: the
+     * OR below only ever sets them, and TBSW is cleared solely by a completed
+     * send, never by the CPU writing 0. */
     uint16_t csr = be16(b);
     csr &= ~(mask & 0x00ff);
-    csr |= v & (0x00ff | ADDRESS | TRANSMIT | RECEIVE_A | RECEIVE_B);
+    csr |= v & (0x00ff | ADDRESS | RECEIVE_A | RECEIVE_B);
+    if (v & JAM)
+        csr &= (uint16_t)~JAM;    /* writing JAM clears it */
+    if ((v & TRANSMIT) && !(csr & TRANSMIT)) {
+        /* The driver right-justifies the frame in the TX buffer and puts its
+         * start offset, 0x800 - length, in the first word. TBSW then
+         * triggers the send; with no backend the card stays busy, as on
+         * real hardware. */
+        csr |= TRANSMIT;
+        unsigned off = be16(b + TX) & 0x7ff;
+        if (net_connected(net[slot]) && off >= 2) {
+            net_send(net[slot], b + TX + off, 0x800u - off);
+            csr &= (uint16_t)~TRANSMIT;
+        }
+    }
     b[CSR] = (uint8_t)(csr >> 8);
     b[CSR + 1] = (uint8_t)csr;
     LOGD("csce", "CSR <- %04x (now %04x)", v, csr);
+    update_irq();
 }
 
 static void write8(void *opaque, uint32_t off, uint8_t v)
@@ -51,7 +100,7 @@ static void write8(void *opaque, uint32_t off, uint8_t v)
     uint8_t *b = slot_bank(opaque);
     if (off < BACKOFF) {
         unsigned shift = off == CSR ? 8 : 0;
-        write_csr(b, (uint16_t)v << shift, 0xffu << shift);
+        write_csr((int)(intptr_t)opaque, (uint16_t)v << shift, 0xffu << shift);
     } else if (off < BACKOFF + 2 || (off >= ARAM && off < ARAM + 6) ||
                (off >= TX && off < BANK_SIZE)) {
         b[off] = v;
@@ -61,7 +110,7 @@ static void write8(void *opaque, uint32_t off, uint8_t v)
 static void write16(void *opaque, uint32_t off, uint16_t v)
 {
     if (off == CSR) {
-        write_csr(slot_bank(opaque), v, 0xffff);
+        write_csr((int)(intptr_t)opaque, v, 0xffff);
     } else {
         write8(opaque, off, (uint8_t)(v >> 8));
         write8(opaque, off + 1, (uint8_t)v);

@@ -27,7 +27,7 @@
 
 /* Level-source identifiers (bit positions) */
 enum irq_source { IRQ_SRC_DUART = 0, IRQ_SRC_LANCE0, IRQ_SRC_LANCE1, IRQ_SRC_SERIAL,
-                  IRQ_SRC_MODEM, IRQ_SRC_SCC, IRQ_SRC_COUNT };
+                  IRQ_SRC_MODEM, IRQ_SRC_SCC, IRQ_SRC_CSCE, IRQ_SRC_COUNT };
 
 void intc_reset(void);
 void intc_set_line(int level, enum irq_source src, bool asserted);

@@ -15,12 +15,13 @@ APP_OBJ := $(APP_SRC:src/%.c=$(BUILD)/%.o)
 MCI_UNIT_OBJ := $(BUILD)/tests/ags_mci_unit.o $(BUILD)/dev/ags_mci.o \
                 $(BUILD)/host/net.o $(BUILD)/state.o $(BUILD)/intc.o $(BUILD)/log.o $(BUILD)/bus.o
 TIMER_UNIT_OBJ := $(BUILD)/tests/ags_timer_unit.o $(BUILD)/dev/timer.o $(BUILD)/log.o
+CSCE_UNIT_OBJ := $(BUILD)/tests/ags_csce_unit.o $(BUILD)/dev/ags_csce.o $(BUILD)/log.o
 
 # Musashi is third-party code: build it without our warning set.
 M68K_OBJ := $(BUILD)/m68k/m68kcpu.o $(BUILD)/m68k/m68kdasm.o $(BUILD)/m68k/m68kops.o \
             $(BUILD)/m68k/softfloat.o
 
-all: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit
+all: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit $(BUILD)/ags_csce_unit
 
 c2500emu: $(APP_OBJ) $(M68K_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
@@ -67,11 +68,18 @@ $(BUILD)/tests/ags_timer_unit.o: tests/ags_timer_unit.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
 
+$(BUILD)/ags_csce_unit: $(CSCE_UNIT_OBJ)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BUILD)/tests/ags_csce_unit.o: tests/ags_csce_unit.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
+
 # Stand-alone tools: no emulator code, no dependencies.
 udpswitch: tools/udpswitch.c
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
-test: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit
+test: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit $(BUILD)/ags_csce_unit
 	tests/run.sh
 
 clean:
@@ -88,3 +96,4 @@ install-hooks:
 -include $(APP_OBJ:.o=.d)
 -include $(BUILD)/tests/ags_mci_unit.d
 -include $(BUILD)/tests/ags_timer_unit.d
+-include $(BUILD)/tests/ags_csce_unit.d

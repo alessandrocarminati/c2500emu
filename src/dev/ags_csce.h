@@ -6,6 +6,7 @@
 #include "../bus.h"
 #include "../state.h"
 #include "../ags_cards.h"
+#include "../host/net.h"
 
 #define AGS_CSCE_BASE  0x02102000u   /* Multibus I/O window, 3COM slot 0 */
 #define AGS_CSCE_SIZE  0x2000u       /* register/buffer bank per slot */
@@ -18,6 +19,10 @@ const io_region *ags_csce_region(int slot, const uint8_t mac[6]);
  * penultimate byte counting the unit. */
 void ags_csce_default_mac(int slot, uint8_t mac[6]);
 void ags_csce_reset(void);
+/* Attach a packet backend to fitted slot `slot`, or detach it with NULL. The
+ * backend carries frames the card transmits; delivering received frames to
+ * the RX buffers is not modelled yet. */
+void ags_csce_attach(int slot, netdev *n);
 void ags_csce_state(state *s);
 
 #endif
