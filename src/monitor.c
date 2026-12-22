@@ -183,9 +183,15 @@ static void cmd_search(int argc, char **argv)
             p++;
         if (!*p)
             break;
+        /* Every byte needs two hex digits: sscanf("%2x") would take a
+         * single digit and the p += 2 step would run past the string's
+         * end (e.g. "abc"). */
+        if (!isxdigit((unsigned char)p[0]) || !isxdigit((unsigned char)p[1])) {
+            printf("bad pattern or range\n");
+            return;
+        }
         unsigned v;
-        if (sscanf(p, "%2x", &v) != 1)
-            break;
+        sscanf(p, "%2x", &v);
         pat[patlen++] = (uint8_t)v;
         p += 2;
     }
@@ -193,8 +199,13 @@ static void cmd_search(int argc, char **argv)
         printf("bad pattern or range\n");
         return;
     }
+    /* The last start address that fits, computed once: testing
+     * a + patlen <= end inside the loop wraps at the top of the address
+     * space (end ffffffff never ended). a <= last also ends at once when
+     * the range check above wrapped and no start address fits. */
+    uint32_t last = end - (uint32_t)patlen;
     uint32_t hits = 0;
-    for (uint32_t a = start; a + (uint32_t)patlen <= end; a++) {
+    for (uint32_t a = start; a <= last; a++) {
         int i;
         for (i = 0; i < patlen; i++) {
             if (bus_peek8(a + i) != pat[i])

@@ -246,7 +246,34 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         pass=$((pass + 1))
     else
         echo "FAIL ags-parity; last output:"
-        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+    # Search ends for every range and rejects a malformed pattern.
+    # The old loop bound (a + patlen <= end) wrapped at the top of the
+    # address space and never ended; "abc" took one digit but stepped two,
+    # past the string's end. The match at 0x2200 is also the range's last
+    # start address (2202 - 2), so the bound must include it.
+    out=$(printf '%s\n' \
+        'poke 0x2200 0xabcd w' \
+        'search 2200 2202 abcd' \
+        'search fffffff0 ffffffff abcd' \
+        'search 0 1000 abc' \
+        'q' |
+        timeout -k 2 20 $EMU --platform ags -q -d -r "$AGS_ROM" \
+            --max-cycles 100000 2>&1)
+    rc=$?
+    search_fail=0
+    [ $rc -eq 0 ] || search_fail=1
+    [ "$(printf '%s\n' "$out" | grep -c '1 hit in')" -eq 1 ] || search_fail=1
+    [ "$(printf '%s\n' "$out" | grep -c '0 hits in')" -eq 1 ] || search_fail=1
+    [ "$(printf '%s\n' "$out" | grep -c 'bad pattern')" -eq 1 ] || search_fail=1
+    if [ $search_fail -eq 0 ]; then
+        echo "PASS ags-monitor-search"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-monitor-search; last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
     # AGS Multibus NVRAM card (declared with --card nvram@0):
