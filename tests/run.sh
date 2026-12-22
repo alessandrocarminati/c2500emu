@@ -33,6 +33,19 @@ else
     fail=$((fail + 1))
 fi
 
+# Firmware-free AGS 8254 regressions (per-counter byte state, latch release,
+# split loads), built with the emulator's compiler flags.
+out=$(timeout 30 ./build/ags_timer_unit 2>&1)
+rc=$?
+if [ $rc -eq 0 ]; then
+    echo "PASS ags-timer-unit"
+    pass=$((pass + 1))
+else
+    echo "FAIL ags-timer-unit (exit $rc):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # run NAME MAX_CYCLES EXPECTED [extra emulator args...]
 run() {
     name=$1 cycles=$2 expect=$3

@@ -39,8 +39,11 @@ static struct {
     uint16_t count[3];
     uint32_t reload2;          /* counter 2 period, 0 = not started */
     bool     wd_armed;
-    uint8_t  ctl8254;          /* AGS: 8254 control word */
-    uint8_t  seq;              /* AGS: LSB/MSB transfer sequence */
+    uint8_t  ctl8254;          /* AGS: last 8254 control word written (offset 3 reads) */
+    uint8_t  ctl[3];           /* AGS: per-counter control word: mode and RW */
+    uint8_t  rd_msb[3];        /* AGS: read sequence: the next byte is the MSB */
+    uint8_t  wr_msb[3];        /* AGS: write sequence: the next byte is the MSB */
+    uint8_t  wr_lsb[3];        /* AGS: LSB held for a split 16-bit load */
     bool     latched[3];       /* AGS: counter-latch command froze the value */
     uint16_t latchval[3];      /* AGS: frozen count for latched reads */
     uint32_t cycles_per_tick;
@@ -167,19 +170,27 @@ static void timer_write16(void *o, uint32_t off, uint16_t v)
  * TCONTROL clock-source selects S1/S0 and G2 -- no AGS code path ever
  * programs them, so the counters simply run at cycles_per_tick.
  */
+/* Per-counter byte state: an NMI that programs another counter must not
+ * disturb a read in progress. The watchdog refresh() rewrites counter 0's
+ * control word on every level-7 tick, so a shared control word/sequence
+ * made a two-byte read of another counter return the same byte twice
+ * (0x3434 instead of 0x1234). */
 static uint8_t count_byte_read(int c)
 {
-    uint8_t rw = (t.ctl8254 >> 4) & 3;
+    uint8_t rw = (t.ctl[c] >> 4) & 3;
     uint16_t v = t.latched[c] ? t.latchval[c] : t.count[c];
     uint8_t b;
 
     switch (rw) {
     case 1:  b = (uint8_t)v; break;                           /* LSB only */
     case 2:  b = (uint8_t)(v >> 8); break;                    /* MSB only */
-    default: b = (uint8_t)((t.seq & 1) ? v >> 8 : v);
-             break;                                           /* LSB then MSB */
+    default: b = (uint8_t)(t.rd_msb[c] ? v >> 8 : v);         /* LSB then MSB */
+             t.rd_msb[c] ^= 1;
+             break;
     }
-    t.seq++;
+    /* The latch is released after the last byte of the read sequence. */
+    if (t.latched[c] && (rw != 3 || t.rd_msb[c] == 0))
+        t.latched[c] = false;
     return b;
 }
 
@@ -196,7 +207,7 @@ static void counter_load(int c)
     if (c == 0) {
         t.wd_armed = true;
     } else if (c == 2) {
-        if (((t.ctl8254 >> 1) & 7) == 2)
+        if (((t.ctl[c] >> 1) & 7) == 2)
             t.reload2 = loaded ? loaded : 0x10000u;
         else
             t.reload2 = 0;
@@ -206,29 +217,31 @@ static void counter_load(int c)
 
 static void count_byte_write(int c, uint8_t v)
 {
-    uint8_t rw = (t.ctl8254 >> 4) & 3;
-    bool complete;
+    uint8_t rw = (t.ctl[c] >> 4) & 3;
 
     switch (rw) {
     case 1:  /* LSB only */
         t.count[c] = (uint16_t)((t.count[c] & 0xff00u) | v);
-        complete = true;
+        counter_load(c);
         break;
     case 2:  /* MSB only */
         t.count[c] = (uint16_t)((t.count[c] & 0x00ffu) | (uint16_t)v << 8);
-        complete = true;
+        counter_load(c);
         break;
-    default: /* LSB then MSB */
-        complete = (t.seq & 1) != 0;
-        if (complete)
-            t.count[c] = (uint16_t)((t.count[c] & 0x00ffu) | (uint16_t)v << 8);
-        else
-            t.count[c] = (uint16_t)((t.count[c] & 0xff00u) | v);
-        t.seq++;
+    default: /* LSB then MSB. The LSB waits in wr_lsb[c]: putting it into
+              * the live count would let a sync() between the two writes
+              * corrupt the load (measured: 79960 instead of 80000). */
+        if (t.wr_msb[c]) {
+            t.wr_msb[c] = 0;
+            sync();
+            t.count[c] = (uint16_t)((uint16_t)v << 8 | t.wr_lsb[c]);
+            counter_load(c);
+        } else {
+            t.wr_lsb[c] = v;
+            t.wr_msb[c] = 1;
+        }
         break;
     }
-    if (complete)
-        counter_load(c);
 }
 
 static uint8_t ags_timer_read8(void *o, uint32_t off)
@@ -257,14 +270,20 @@ static void ags_timer_write8(void *o, uint32_t off, uint8_t v)
     case 0x03:
         sync();
         t.ctl8254 = v;
-        t.seq = 0;              /* a new control word restarts the sequence */
         {
             int c = (v >> 6) & 3;
-            if (((v >> 4) & 3) == 0 && c < 3) {
-                /* counter latch command: freeze the count for two reads */
-                t.latchval[c] = t.count[c];
-                t.latched[c] = true;
+            if (((v >> 4) & 3) == 0) {
+                /* counter latch command: freeze the count for the reads
+                 * that follow, unless it is already frozen; the counter's
+                 * own mode stays in ctl[c] */
+                if (c < 3 && !t.latched[c]) {
+                    t.latchval[c] = t.count[c];
+                    t.latched[c] = true;
+                }
             } else if (c < 3) {
+                t.ctl[c] = v;
+                t.rd_msb[c] = 0;   /* a new control word restarts the sequence */
+                t.wr_msb[c] = 0;
                 t.latched[c] = false;
             }
         }
@@ -320,9 +339,13 @@ void timer_reset(void)
     t.wd_armed = false;
     t.reset_request = false;
     t.ctl8254 = 0;
-    t.seq = 0;
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < 3; i++) {
+        t.ctl[i] = 0;
+        t.rd_msb[i] = 0;
+        t.wr_msb[i] = 0;
+        t.wr_lsb[i] = 0;
         t.latched[i] = false;
+    }
     if (t.now)
         t.last = t.now();
 }
@@ -352,7 +375,10 @@ void timer_state(state *s)
     state_field(s, "timer_reload2", &t.reload2, sizeof t.reload2);
     state_field(s, "timer_wd_armed", &t.wd_armed, sizeof t.wd_armed);
     state_field(s, "timer_8254ctl", &t.ctl8254, sizeof t.ctl8254);
-    state_field(s, "timer_8254seq", &t.seq, sizeof t.seq);
+    state_field(s, "timer_8254ctlper", t.ctl, sizeof t.ctl);
+    state_field(s, "timer_8254rdmsb", t.rd_msb, sizeof t.rd_msb);
+    state_field(s, "timer_8254wrmsb", t.wr_msb, sizeof t.wr_msb);
+    state_field(s, "timer_8254wrlsb", t.wr_lsb, sizeof t.wr_lsb);
     state_field(s, "timer_latched", t.latched, sizeof t.latched);
     state_field(s, "timer_latchval", t.latchval, sizeof t.latchval);
     state_field(s, "timer_last", &t.last, sizeof t.last);
@@ -365,5 +391,6 @@ void timer_info(FILE *fp)
             t.count[0], t.wd_armed ? " armed" : "", t.count[1], t.count[2], t.reload2,
             t.reload2 == 1 ? " (NMI off)" : "");
     if (t.ctl8254)
-        fprintf(fp, "  8254 (AGS view): control=%02x seq=%u\n", t.ctl8254, t.seq);
+        fprintf(fp, "  8254 (AGS view): control=%02x  ctl0=%02x ctl1=%02x ctl2=%02x\n",
+                t.ctl8254, t.ctl[0], t.ctl[1], t.ctl[2]);
 }
