@@ -14,6 +14,10 @@
 typedef struct state state;
 
 void state_field(state *s, const char *tag, void *p, size_t len);
+/* Like state_field, but the record identifies the machine configuration:
+ * checking requires the same size and bytes (otherwise the snapshot is from
+ * a different machine), and loading copies nothing. */
+void state_match(state *s, const char *tag, const void *p, size_t len);
 bool state_loading(state *s);   /* true only while values are being restored */
 
 int state_save(const char *path);   /* 0 on success */

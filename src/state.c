@@ -5,7 +5,7 @@
 #include "state.h"
 
 #define MAGIC   "C2500SNAP"
-#define VERSION 1u
+#define VERSION 2u
 #define TAGLEN  16
 
 enum mode { S_SAVE, S_CHECK, S_LOAD };
@@ -67,6 +67,29 @@ void state_field(state *s, const char *tag, void *p, size_t len)
      * to copy; memcpy's dst is nonnull, so skip it rather than pass NULL */
     if (s->mode == S_LOAD && len)
         memcpy(p, data, len);
+}
+
+void state_match(state *s, const char *tag, const void *p, size_t len)
+{
+    if (s->error)
+        return;
+    if (s->mode == S_SAVE) {
+        char t[TAGLEN] = { 0 };
+        uint32_t l = (uint32_t)len;
+        memcpy(t, tag, strnlen(tag, TAGLEN));
+        if (fwrite(t, TAGLEN, 1, s->fp) != 1 || fwrite(&l, 4, 1, s->fp) != 1 ||
+            (len && fwrite(p, len, 1, s->fp) != 1))
+            s->error = true;
+        return;
+    }
+    if (s->mode == S_LOAD)
+        return;             /* matched during the check pass; nothing to copy */
+    uint32_t l;
+    uint8_t *data = find(s, tag, &l);
+    if (!data || l != len || memcmp(data, p, len) != 0) {
+        LOGE("state", "snapshot is from a different machine configuration");
+        s->error = true;
+    }
 }
 
 bool state_loading(state *s) { return s->mode == S_LOAD; }

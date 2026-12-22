@@ -433,6 +433,41 @@ if [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+    # A snapshot records the machine identity (platform, AGS variant and
+    # the fitted Multibus card set as bit masks), so loading it on a different
+    # platform, board or card set is refused. Saved from csc2 with two MCI
+    # cards: the same set loads in either declaration order (the identity is a
+    # mask, not a list), while csc3 (a different board) and no cards at all (a
+    # different card set) are refused with the "different machine" message.
+    IDSNAP="$TMPDIR_T/card-identity.snap"
+    snap_fail=0
+    printf 'save %s\nq\n' "$IDSNAP" |
+        $EMU --platform csc2 -q -d -r "$AGS_ROM" --max-cycles 1 \
+            --card csc-mci@0 --card csc-mci@1 >/dev/null 2>&1
+    [ -e "$IDSNAP" ] || snap_fail=1
+    out=$(printf 'load %s\nq\n' "$IDSNAP" |
+        $EMU --platform csc2 -q -d -r "$AGS_ROM" --max-cycles 1 \
+            --card csc-mci@0 --card csc-mci@1 2>&1)
+    printf '%s\n' "$out" | grep -q "loaded" || snap_fail=1
+    out=$(printf 'load %s\nq\n' "$IDSNAP" |
+        $EMU --platform csc2 -q -d -r "$AGS_ROM" --max-cycles 1 \
+            --card csc-mci@1 --card csc-mci@0 2>&1)
+    printf '%s\n' "$out" | grep -q "loaded" || snap_fail=1
+    out=$(printf 'load %s\nq\n' "$IDSNAP" |
+        $EMU --platform csc3 -q -d -r "$AGS_ROM" --max-cycles 1 \
+            --card csc-mci@0 --card csc-mci@1 2>&1)
+    printf '%s\n' "$out" | grep -q "different machine" || snap_fail=1
+    out=$(printf 'load %s\nq\n' "$IDSNAP" |
+        $EMU --platform csc2 -q -d -r "$AGS_ROM" --max-cycles 1 2>&1)
+    printf '%s\n' "$out" | grep -q "different machine" || snap_fail=1
+    if [ $snap_fail -eq 0 ]; then
+        echo "PASS ags-snapshot-identity"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-snapshot-identity; last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
 fi
 
 # monitor: breakpoint, watchpoint and snapshot round trip

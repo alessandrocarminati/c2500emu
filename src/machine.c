@@ -678,6 +678,25 @@ void machine_shutdown(void)
 
 void machine_state(state *s)
 {
+    /* Identify the machine: platform, AGS variant and the fitted Multibus
+     * card set (CSC-E slots, MCI units, NVRAM card). A snapshot of a
+     * different configuration must be refused whatever the rest of the state
+     * holds. On the 2500 the AGS half is all zero. */
+    uint32_t hw[5] = { 0, 0, 0, 0, 0 };
+    hw[0] = (uint32_t)cfg.platform;
+    if (cfg.platform == PLATFORM_AGS) {
+        hw[1] = (uint32_t)cfg.variant;
+        for (int i = 0; i < cfg.ags.n_cards; i++) {
+            const ags_card *c = &cfg.ags.cards[i];
+            if (!strcmp(c->model, "csc-e"))
+                hw[2] |= 1u << c->slot;
+            else if (!strcmp(c->model, "csc-mci"))
+                hw[3] |= 1u << c->slot;
+            else if (!strcmp(c->model, "nvram"))
+                hw[4] = 1;
+        }
+    }
+    state_match(s, "hw", hw, sizeof hw);
     if (cfg.platform == PLATFORM_AGS) {
         ags_csce_state(s);
         ags_mci_state(s);
