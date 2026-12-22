@@ -12,9 +12,15 @@ not stop at its bootstrap prompt), then plays an IPv4 host (172.16.1.9, MAC
   - pings a foreign MAC and gets no answer: the card's address filter
     drops a unicast that is not its own station address.
 
-Usage: ags_ethernet.py EMULATOR AGS_ROM AGS_IOS
-Exit status 0 when ARP resolves, all four pings answer and the foreign ping
-does not. Only scratch NVRAM files are written; no console transcripts saved.
+With --decnet it continues: a frame to the DECnet hello group
+AB00.0003.0000 is counted as input but not as a broadcast; DECnet node 1.3 then
+rewrites the station address to AA00.0400.0304, the new address answers ARP and
+ping, the old one is dropped, and a hello to AB00.0003.0000 arrives.
+
+Usage: ags_ethernet.py EMULATOR AGS_ROM AGS_IOS [--decnet]
+Exit status 0 when ARP resolves, all four pings answer, the foreign ping does
+not, and (with --decnet) the address change and hello are seen. Only scratch
+NVRAM files are written; no console transcripts saved.
 """
 import os
 import re
@@ -29,6 +35,10 @@ ROUTER_IP = bytes([172, 16, 1, 1])
 PEER_IP = bytes([172, 16, 1, 9])
 PEER_MAC = bytes.fromhex("020000aabb01")
 FOREIGN_MAC = bytes.fromhex("020000000099")   # unicast, not the router's
+# DECnet (node 1.3): every DECnet Ethernet takes AA00.0400.0304 and sends
+# hellos to the AB00.0003.0000 group with Ethernet type 0x6003.
+DECNET_MAC = bytes.fromhex("aa0004000304")
+DECNET_HELLO_DST = bytes.fromhex("ab0000030000")
 
 # Reuse the AGS NVRAM image and the IOS prompt patterns from the serial-pair
 # test so the two harnesses cannot drift apart.
@@ -64,6 +74,7 @@ class Peer:
         self.emu = emu_addr
         self.router_mac = None
         self.echo_replies = 0
+        self.hello_seen = False
 
     def send(self, frame):
         if len(frame) < 60:                 # the recipe pads to the Ethernet minimum
@@ -105,6 +116,9 @@ class Peer:
             icmp = ip[ihl:total]
             if icmp[0] == 0:                      # echo reply to our ping
                 self.echo_replies += 1
+        elif etype == 0x6003 and f[:6] == DECNET_HELLO_DST \
+                and f[6:12] == DECNET_MAC:        # DECnet hello from the router
+            self.hello_seen = True
 
     def pump(self, seconds):
         end = time.time() + seconds
@@ -123,8 +137,18 @@ class Peer:
     def ping(self, dst_mac, data_len, ident, seconds=3):
         before = self.echo_replies
         self.echo_request(dst_mac, data_len, ident)
-        self.pump(seconds)
-        return self.echo_replies > before
+        end = time.time() + seconds
+        while time.time() < end:
+            self.pump(0.1)
+            if self.echo_replies > before:
+                return True
+        return False
+
+    def send_decnet_multicast(self):
+        # A frame to the DECnet hello group: the card accepts it (group bit
+        # set) and the interface counts it as input without counting a
+        # broadcast (AB00.0003.0000 is not ff:ff:ff:ff:ff:ff).
+        self.send(DECNET_HELLO_DST + PEER_MAC + b"\x60\x03" + bytes(range(16)))
 
 
 class Console:
@@ -158,9 +182,93 @@ class Console:
         self.s.sendall(line.encode() + b"\r")
         return self.read(peer, seconds, pattern)
 
+    def ctrl_z(self, peer, seconds=10):
+        self.buf = b""
+        self.s.sendall(b"\x1a")          # CTRL-Z: leave configuration mode
+        return self.read(peer, seconds, PRIV_RE)
+
+
+def eth0_stats(peer, con):
+    """Run `show interfaces ethernet 0`; return (packets input, broadcasts)."""
+    if not con.cmd(peer, "show interfaces ethernet 0", PRIV_RE, seconds=10):
+        return None
+    pin = re.search(rb"(\d+) packets input", con.buf)
+    bc = re.search(rb"Received (\d+) broadcasts", con.buf)
+    if not pin or not bc:
+        return None
+    return int(pin.group(1)), int(bc.group(1))
+
+
+def decnet_steps(peer, con, old_mac, problems):
+    """Multicast reception and the DECnet MAC change, run after the
+    plain ping. `old_mac` is the address the router answered with before the
+    change (02:00:00:00:00:01 for csc-e slot 0)."""
+    # A frame to AB00.0003.0000 (type 0x6003) is counted as input but not as
+    # a broadcast: the card's filter accepts the group address.
+    s1 = eth0_stats(peer, con)
+    peer.send_decnet_multicast()
+    peer.pump(1.5)
+    s2 = eth0_stats(peer, con)
+    if not s1 or not s2:
+        problems.append("show interfaces ethernet 0 reported no stats")
+    elif s2[0] <= s1[0]:
+        problems.append("multicast frame not counted (packets input %d -> %d)"
+                        % (s1[0], s2[0]))
+    elif s2[1] != s1[1]:
+        problems.append("broadcast count moved on a multicast (%d -> %d)"
+                        % (s1[1], s2[1]))
+    # The DECnet recipe: routing node 1.3, then a cost on Ethernet 0, which
+    # rewrites the card's station address. GS 8.0(9) asks "Configuring from
+    # terminal, memory, or network [terminal]?"; the RETURN takes the default
+    # and the configuration banner follows. The "Booting network-confg" noise
+    # after it is harmless but delays the (config)# prompt, so the three
+    # commands are sent once the banner is up
+    # and the change is verified through ARP rather than per-command prompts.
+    question = re.compile(rb"Configuring from terminal|\[terminal\]", re.I)
+    banner = re.compile(rb"Enter configuration commands", re.I)
+    if not con.cmd(peer, "configure terminal", question, seconds=15):
+        problems.append("configure terminal did not ask for a config source")
+        return
+    if not con.cmd(peer, "", banner, seconds=30):
+        problems.append("no configuration banner after RETURN")
+        return
+    for line in ("decnet routing 1.3", "interface ethernet 0", "decnet cost 10"):
+        con.buf = b""
+        con.s.sendall(line.encode() + b"\r")
+        peer.pump(2)                   # let GS take each command before the next
+    if not con.ctrl_z(peer):
+        problems.append("CTRL-Z did not return the privileged prompt")
+        return
+    peer.pump(3)                       # ~3 s for the address change to land
+    peer.router_mac = None
+    if not peer.resolve():
+        problems.append("no ARP answer after the DECnet address change")
+        return
+    if peer.router_mac != DECNET_MAC:
+        problems.append("MAC did not change to AA00.0400.0304 (got %s)"
+                        % peer.router_mac.hex())
+        return
+    if not peer.ping(peer.router_mac, 56, 0x400):
+        problems.append("ping to the new MAC AA00.0400.0304 got no answer")
+    before = peer.echo_replies
+    peer.ping(old_mac, 56, 0x500, seconds=3)
+    if peer.echo_replies != before:
+        problems.append("ping to the old MAC %s was answered" % old_mac.hex())
+    end = time.time() + 20               # hellos go to AB00.0003.0000
+    while time.time() < end and not peer.hello_seen:
+        peer.pump(0.2)
+    if not peer.hello_seen:
+        problems.append("no DECnet hello to AB00.0003.0000 within 20 s")
+    print("DECnet: MAC %s, input %s->%s broadcasts %s->%s, hello %s"
+          % (peer.router_mac.hex(),
+             s1[0] if s1 else "?", s2[0] if s2 else "?",
+             s1[1] if s1 else "?", s2[1] if s2 else "?",
+             peer.hello_seen), flush=True)
+
 
 def main():
     emu, ags_rom, ags_img = sys.argv[1:4]
+    decnet = "--decnet" in sys.argv[4:]
     tport = free_port(socket.SOCK_STREAM)
     uemu, upeer = free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -196,6 +304,7 @@ def main():
             elif peer.router_mac == FOREIGN_MAC:
                 problems.append("foreign MAC collides with the router's MAC")
             else:
+                old_mac = peer.router_mac
                 for i in range(3):
                     if not peer.ping(peer.router_mac, 56, 0x100 + i):
                         problems.append("56-byte ping %d got no answer" % (i + 1))
@@ -211,6 +320,8 @@ def main():
                 print("router MAC: %s; echo replies: %d (foreign answered: %s)"
                       % (peer.router_mac.hex() if peer.router_mac else "none",
                          peer.echo_replies, peer.echo_replies != before), flush=True)
+                if decnet and not problems:
+                    decnet_steps(peer, con, old_mac, problems)
         ok = not problems
     finally:
         proc.terminate()

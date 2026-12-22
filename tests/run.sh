@@ -371,10 +371,11 @@ if [ -z "$QUICK" ]; then
     fi
 fi
 
-# AGS CSC-E Ethernet end-to-end: GS 8.0(9) with Ethernet 0 on a UDP
-# backend; a host peer ARP-resolves it and pings it (56 and 1400 bytes), and a
-# ping to a foreign MAC is dropped by the card's address filter. Slow (full GS
-# boot), so QUICK skips it.
+# AGS CSC-E Ethernet end-to-end: GS 8.0(9) with Ethernet 0 on a
+# UDP backend; a host peer ARP-resolves it and pings it (56 and 1400 bytes), a
+# ping to a foreign MAC is dropped by the card's address filter, and --decnet
+# additionally checks multicast reception and the DECnet station-address change.
+# Slow (full GS boot), so QUICK skips them.
 if [ -z "$QUICK" ]; then
     AGS_ETHER_ROM=software/ags/bl/bl.4.1-4.bin
     AGS_ETHER_IMG=software/ags/os/ags-iz-l-80-9.bin
@@ -388,8 +389,12 @@ if [ -z "$QUICK" ]; then
     if ! command -v python3 >/dev/null; then
         echo "SKIP ags-ethernet (missing python3)"
         skip=$((skip + 1))
+        echo "SKIP ags-ethernet-decnet (missing python3)"
+        skip=$((skip + 1))
     elif [ -n "$missing" ]; then
         echo "SKIP ags-ethernet (missing $missing)"
+        skip=$((skip + 1))
+        echo "SKIP ags-ethernet-decnet (missing $missing)"
         skip=$((skip + 1))
     else
         out=$(timeout -k 10s 400s python3 -I tests/ags_ethernet.py "$EMU" \
@@ -400,6 +405,17 @@ if [ -z "$QUICK" ]; then
             pass=$((pass + 1))
         else
             echo "FAIL ags-ethernet (exit $rc):"
+            printf '%s\n' "$out" | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+        out=$(timeout -k 10s 400s python3 -I tests/ags_ethernet.py "$EMU" \
+            "$AGS_ETHER_ROM" "$AGS_ETHER_IMG" --decnet 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ]; then
+            echo "PASS ags-ethernet-decnet"
+            pass=$((pass + 1))
+        else
+            echo "FAIL ags-ethernet-decnet (exit $rc):"
             printf '%s\n' "$out" | sed 's/^/    /'
             fail=$((fail + 1))
         fi
