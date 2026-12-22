@@ -8,7 +8,7 @@
 #include "dev/ags_nvram.h"
 #include "state.h"
 
-#define MAX_IO 16
+#define MAX_IO 24   /* a full AGS cage: 14 cards + 4 on-board regions, room to spare */
 
 static enum emu_platform platform = PLATFORM_C2500;
 static uint8_t  *ram;

@@ -410,6 +410,11 @@ if [ -e "$AGS_ROM" ]; then
     cli_good --platform ags --ethernet csc-e@0/0=none --card csc-e@0   # order irrelevant
     cli_good --platform ags --card CSC-E@0                         # names case-insensitive
     cli_good --platform ags --card csc-e@3 --mac csc-e@3/0=02:00:00:00:03:07
+    # A full cage fits at once -- 5 CSC-E + 8 CSC-MCI + NVRAM = 14 cards.
+    cli_good --platform ags --card nvram@0 \
+        --card csc-e@0 --card csc-e@1 --card csc-e@2 --card csc-e@3 --card csc-e@4 \
+        --card csc-mci@0 --card csc-mci@1 --card csc-mci@2 --card csc-mci@3 \
+        --card csc-mci@4 --card csc-mci@5 --card csc-mci@6 --card csc-mci@7
     # an empty cage bus-errors the card slots; fitted cards answer there
     out=$(printf 'poke 0x02102000 0x34 w\npoke 0x020B0000 0xbeef w\nq\n' |
         $EMU --platform ags -q -d -r "$AGS_ROM" --max-cycles 1 2>&1)

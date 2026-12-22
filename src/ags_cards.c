@@ -162,7 +162,7 @@ static ags_card *ags_card_fit(ags_hw *hw, const char *model, unsigned slot,
         return c;
     const struct ags_model *m = ags_model_find(model);
     if (!m) {
-        fprintf(stderr, "%s: unknown model '%s' (csc-e, nvram)\n", opt, model);
+        fprintf(stderr, "%s: unknown model '%s' (csc-e, csc-mci, nvram)\n", opt, model);
         return NULL;
     }
     if (slot >= (unsigned)m->n_slots) {

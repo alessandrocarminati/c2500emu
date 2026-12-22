@@ -15,10 +15,11 @@
 /* CPU type per board: the 2500 has a 68EC030 and IOS runs with
  * its instruction cache (fetch32 below). The AGS variants: CSC1 = 68000,
  * CSC2 "68020 @ 12MHz" / CSC3 "68020 @ 30 MHz", CSC4 = 68EC040 @ 25 MHz.
- * The AGS cache model stays off (cacr = 0): fetch32 passes reads straight
- * through. A CSC4 still needs the 68040 cache model (ICACHE_040/DCACHE_040
- * in CACR) and the bus-error PC fixup -- no CSC4 ROM exists to
- * verify against. */
+ * GS 8.0(9) enables the 68020's instruction cache at boot -- the log says
+ * `instruction cache enabled` -- and fetch32 below models it; cacr starts
+ * at 0 (off, reads straight through) until the guest writes it. A CSC4 still
+ * needs the 68040 cache model (ICACHE_040/DCACHE_040 in CACR) and the
+ * bus-error PC fixup -- no CSC4 ROM exists to verify against. */
 static unsigned int cpu_type = M68K_CPU_TYPE_68EC030;
 #define MAX_BP   64
 

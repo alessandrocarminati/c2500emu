@@ -13,7 +13,8 @@
 
 #define AGS_CSC_E_SLOTS 5   /* csc-e: 3COM slots 0-4 */
 #define AGS_CSC_MCI_SLOTS 8 /* csc-mci: Multibus I/O controller units 0-7 */
-#define AGS_CARDS_MAX   8   /* most cards one cage may declare */
+#define AGS_CARDS_MAX   14  /* most cards one cage may declare: 5 CSC-E + 8
+                             * CSC-MCI + the NVRAM card */
 
 enum ags_port_kind { AGS_PORT_ETHERNET, AGS_PORT_SERIAL };
 

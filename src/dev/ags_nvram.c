@@ -8,10 +8,11 @@
  * until an access fails, then reads and writes an nvtype configuration
  * structure (magic + checksum) there.
  *
- * The card is always fitted. With a backing file (--nvram, reused from the
- * 2500) each write is persisted at once, so the configuration survives a
- * restart; a new or missing file starts erased (0xFF). Being non-volatile its
- * contents are kept across a soft reset, and a snapshot round-trips them.
+ * The card is fitted by --card nvram@0 (the AGS fits only declared cards).
+ * With a backing file (--nvram, reused from the 2500) each write is persisted
+ * at once, so the configuration survives a restart; a new or missing file
+ * starts erased (0xFF). Being non-volatile its contents are kept across a
+ * soft reset, and a snapshot round-trips them.
  */
 #include <stdio.h>
 #include <string.h>
