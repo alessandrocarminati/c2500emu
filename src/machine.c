@@ -38,6 +38,7 @@ static uint8_t  *rom;
 static uint8_t  *ags_img;       /* PROM1 system image (--ags-image) */
 static netdev   *nets[2];
 static netdev   *serials[2];
+static netdev   *mci_nets[AGS_MCI_UNITS][AGS_MCI_MAX_CHAN];
 static uint32_t  rom_size;
 static FILE     *trace_fp;
 static uint64_t  total_cycles;
@@ -284,10 +285,26 @@ static int init_ags_devices(void)
             LOGI("machine", "CSC-E Ethernet0 at %08x (no packet backend)",
                  AGS_CSCE_BASE + (uint32_t)card->slot * AGS_CSCE_SIZE);
         } else if (!strcmp(card->model, "csc-mci")) {
-            /* The serial backends (--serial csc-mci@N/PORT=...) are the data
-             * path, a later stage; the controller is fitted for
-             * detection/identification here. */
             bus_add_io(ags_mci_region(card->slot, ags_card_n_ports(card)));
+            /* The serial backends (--serial csc-mci@N/PORT=...) carry the data
+             * path: one HDLC frame per datagram, the HD64570 contract. */
+            int nports = ags_card_n_ports(card);
+            for (int p = 0; p < nports; p++) {
+                const ags_port *port = &card->ports[p];
+                if (!port->spec)
+                    continue;
+                if (!strncmp(port->spec, "tap:", 4)) {
+                    LOGE("machine", "MCI serial ports carry HDLC frames: use "
+                         "none or udp:, not tap:");
+                    return -1;
+                }
+                netdev *n = net_open(port->spec);
+                if (!n)
+                    return -1;
+                ags_mci_attach(card->slot, p, n);
+                mci_nets[card->slot][p] = n;
+                LOGI("machine", "CSC-MCI Serial%d: %s", p, net_describe(n));
+            }
         } else {
             LOGE("machine", "unknown card model '%s' (validated already?)",
                  card->model);
@@ -458,8 +475,8 @@ void machine_links_info(FILE *fp)
             } else if (!strcmp(c->model, "csc-mci")) {
                 int nports = ags_card_n_ports(c);
                 for (int p = 0; p < nports; p++) {
-                    fprintf(fp, "Serial%d    CSC-MCI unit %d port %d "
-                            "(no packet backend yet)\n", p, c->slot, p);
+                    fprintf(fp, "Serial%d    CSC-MCI unit %d port %d: %s\n",
+                            p, c->slot, p, net_describe(mci_nets[c->slot][p]));
                     any = true;
                 }
             }
@@ -548,6 +565,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
             pace();
         lance_poll_rx();
         hd64570_poll_rx();
+        ags_mci_poll();
         switch (console_poll()) {
         case CONS_QUIT:
             return STOP_QUIT;
@@ -648,6 +666,11 @@ void machine_shutdown(void)
         net_close(serials[i]);
         nets[i] = serials[i] = NULL;
     }
+    for (int i = 0; i < AGS_MCI_UNITS; i++)
+        for (int p = 0; p < AGS_MCI_MAX_CHAN; p++) {
+            net_close(mci_nets[i][p]);
+            mci_nets[i][p] = NULL;
+        }
     bus_free();
 }
 

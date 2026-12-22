@@ -17,6 +17,18 @@ fresh_nvram() { [ -e "$NVRAM_SRC" ] && cp "$NVRAM_SRC" "$NVRAM"; }
 fresh_nvram
 pass=0 fail=0 skip=0
 
+# Firmware-free MCI/UDP regressions, built with the emulator's compiler flags.
+out=$(timeout 30 ./build/ags_mci_unit 2>&1)
+rc=$?
+if [ $rc -eq 0 ]; then
+    echo "PASS ags-mci-unit"
+    pass=$((pass + 1))
+else
+    echo "FAIL ags-mci-unit (exit $rc):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # run NAME MAX_CYCLES EXPECTED [extra emulator args...]
 run() {
     name=$1 cycles=$2 expect=$3
@@ -242,6 +254,40 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         echo "FAIL ags-nvram; NVRAM contents did not persist:"
         printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
         fail=$((fail + 1))
+    fi
+fi
+
+# Mixed serial controllers: real C2501 HD64570 <-> CSC/2 CSC-MCI HDLC/IP.
+# Use the current image layout, not only the legacy aliases used below.
+if [ -z "$QUICK" ]; then
+    AGS_SERIAL_IOS=software/2500/os/c2500-i-l-10.3-9.bin
+    AGS_SERIAL_ROM=software/ags/bl/bl.4.1-4.bin
+    AGS_SERIAL_IMG=software/ags/os/ags-iz-l-80-9.bin
+    missing=
+    for image in "$ROM" "$COOKIE" "$AGS_SERIAL_IOS" "$AGS_SERIAL_ROM" "$AGS_SERIAL_IMG"; do
+        if [ ! -e "$image" ]; then
+            missing=$image
+            break
+        fi
+    done
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP ags-serial-pair (missing python3)"
+        skip=$((skip + 1))
+    elif [ -n "$missing" ]; then
+        echo "SKIP ags-serial-pair (missing $missing)"
+        skip=$((skip + 1))
+    else
+        out=$(timeout -k 10s 650s python3 -I tests/ags_serialpair.py "$EMU" \
+            "$ROM" "$COOKIE" "$AGS_SERIAL_IOS" "$AGS_SERIAL_ROM" "$AGS_SERIAL_IMG" 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ]; then
+            echo "PASS ags-serial-pair"
+            pass=$((pass + 1))
+        else
+            echo "FAIL ags-serial-pair (exit $rc):"
+            printf '%s\n' "$out" | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
     fi
 fi
 

@@ -136,6 +136,8 @@ ssize_t net_recv(netdev *n, uint8_t *buf, size_t max)
 {
     if (!n || n->fd < 0)
         return -1;
-    ssize_t r = n->kind == NET_UDP ? recv(n->fd, buf, max, 0) : read(n->fd, buf, max);
-    return r > 0 ? r : -1;
+    /* Linux MSG_TRUNC returns the original datagram length, so a partial
+     * datagram can never be delivered as a successful complete frame. */
+    ssize_t r = n->kind == NET_UDP ? recv(n->fd, buf, max, MSG_TRUNC) : read(n->fd, buf, max);
+    return r > 0 && (size_t)r <= max ? r : -1;
 }

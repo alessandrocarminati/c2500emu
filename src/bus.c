@@ -117,8 +117,10 @@ static uint16_t io_read16(io_region *r, uint32_t off)
 {
     if (r->read16)
         return r->read16(r->opaque, off);
-    if (r->read8)
-        return (uint16_t)(r->read8(r->opaque, off) << 8 | r->read8(r->opaque, off + 1));
+    if (r->read8) {
+        uint16_t high = r->read8(r->opaque, off);
+        return (uint16_t)(high << 8 | r->read8(r->opaque, off + 1));
+    }
     return 0;
 }
 
@@ -282,7 +284,11 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
         switch (size) {
         case 1: return io_read8(r, off);
         case 2: return io_read16(r, off);
-        default: return (uint32_t)io_read16(r, off) << 16 | io_read16(r, off + 2);
+        default: {
+            /* Stateful ports must consume the high word before the low word. */
+            uint32_t high = io_read16(r, off);
+            return high << 16 | io_read16(r, off + 2);
+        }
         }
     }
 

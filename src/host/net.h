@@ -24,7 +24,8 @@ netdev *net_open(const char *spec);   /* NULL on error (logged) */
 void    net_close(netdev *n);
 bool    net_connected(const netdev *n);            /* false for "none" */
 void    net_send(netdev *n, const uint8_t *frame, size_t len);
-/* Non-blocking: returns the frame length, or -1 when nothing is waiting. */
+/* Non-blocking: returns a complete frame's length, or -1 when nothing is
+ * waiting or an oversized UDP datagram was discarded. */
 ssize_t net_recv(netdev *n, uint8_t *buf, size_t max);
 const char *net_describe(const netdev *n);
 
