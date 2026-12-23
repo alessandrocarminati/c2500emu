@@ -294,6 +294,39 @@ def main():
         off += 16 + struct.unpack("<IIII", data[off:off + 16])[2]
     check("pcap: link type 107 (Frame Relay), frames recorded",
           hdr[0] == 0xa1b2c3d4 and hdr[6] == 107 and n > 500 and off == len(data), (hdr, n))
+
+    # --- A PVC may have both ends on one port, so a port carrying many
+    # same-port PVCs has more status entries than MAX_PVCS. 496 same-port
+    # PVCs (992 entries) must still yield one reply of at most a full frame,
+    # and the switch must survive it (the old reply buffer overflowed).
+    lp, rp = free_port(), free_port()
+    conf2 = os.path.join(tmp, "fr496.conf")
+    with open(conf2, "w") as f:
+        f.write("port A %d 127.0.0.1:%d cisco\n" % (lp, rp))
+        for i in range(496):
+            f.write("pvc A %d A %d\n" % (16 + 2 * i, 17 + 2 * i))
+    sw2 = subprocess.Popen([exe, "--fr-config", conf2, "--fr-timeout", str(TIMEOUT),
+                            "-vv"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    time.sleep(0.3)
+    A2 = Router(lp, local=rp)
+    new_ok = False
+    try:
+        A2.drain()
+        A2.enquiry("cisco", True)           # full status enquiry
+        r2 = A2.recv(2.0)
+        alive2 = sw2.poll() is None
+        new_ok = r2 is not None and len(r2) <= 4608 and alive2
+        check("full status with 496 same-port PVCs", new_ok,
+              "reply=%s alive=%s" % (None if r2 is None else len(r2), alive2))
+    finally:
+        if sw2.poll() is None:
+            sw2.send_signal(signal.SIGUSR1)
+            time.sleep(0.3)
+        sw2.terminate()
+        out2 = sw2.communicate(timeout=5)[0].decode()
+    if not new_ok:
+        print(out2[-2000:])
     if fails:
         print(out)
     print("FAIL" if fails else "PASS")

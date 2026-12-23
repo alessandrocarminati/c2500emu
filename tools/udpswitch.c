@@ -588,7 +588,10 @@ static void fr_lmi(int pi, const uint8_t *f, size_t n, int dlci, double now)
     }
 
     bool full = f[o + 2] == LMI_REPORT_FULL || p->full_req;
-    uint8_t r[16 + MAX_PVCS * 8];
+    /* A PVC may have both ends on this port, so one port can carry up
+     * to 2 * MAX_PVCS status entries; size the reply buffer for that worst
+     * case. The loop below still cuts the report at one full frame. */
+    uint8_t r[16 + 2 * MAX_PVCS * 8];
     size_t k = 0;
     if (type == LMI_CISCO) {
         r[k++] = 0xfc; r[k++] = 0xf1;                   /* DLCI 1023 */
@@ -608,6 +611,8 @@ static void fr_lmi(int pi, const uint8_t *f, size_t n, int dlci, double now)
     if (full) {
         /* one PVC IE per DLCI of this port, ascending (ANSI DTEs check) */
         int last = -1;
+        bool cut = false;
+        size_t need = (type == LMI_CISCO) ? 8 : 5;   /* bytes one PVC IE adds */
         for (;;) {
             int best = -1, bside = 0;
             for (int i = 0; i < MAX_PVCS; i++)
@@ -619,6 +624,13 @@ static void fr_lmi(int pi, const uint8_t *f, size_t n, int dlci, double now)
                     }
             if (best < 0)
                 break;
+            /* A port with many same-port PVCs has more entries than one
+             * frame holds; stop before an entry that would run the reply past
+             * FR_MAX_FRAME rather than write past it. */
+            if (k + need > FR_MAX_FRAME) {
+                cut = true;
+                break;
+            }
             struct pvc *v = &pvcs[best];
             int d = v->dlci[bside];
             last = d;
@@ -638,6 +650,9 @@ static void fr_lmi(int pi, const uint8_t *f, size_t n, int dlci, double now)
                 r[k++] = st | 0x80;
             }
         }
+        if (cut)
+            logv(1, "fr: port %s: full status report cut at %zu bytes (limit %d)",
+                 p->name, k, FR_MAX_FRAME);
         p->full_req = false;
         p->full_sent++;
     }
