@@ -2,8 +2,8 @@
  * AGS AUX port: a raw, single-client TCP byte stream on 127.0.0.1.
  *
  * Modelled on the telnet listener in console.c but without telnet
- * negotiation: bytes pass unchanged and the socket is non-blocking. Only the
- * listener lives here; wiring it to the SCC channel is not done yet.
+ * negotiation: bytes pass unchanged and the socket is non-blocking. The SCC
+ * channel B carries the bytes and follows the client's carrier.
  */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -105,6 +105,11 @@ int auxline_open(const char *spec)
     }
     fcntl(listen_fd, F_SETFL, O_NONBLOCK);
     return 0;
+}
+
+bool auxline_enabled(void)
+{
+    return listen_fd >= 0;
 }
 
 bool auxline_connected(void)

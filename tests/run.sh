@@ -60,6 +60,20 @@ else
     fail=$((fail + 1))
 fi
 
+# Firmware-free S68562 AUX carrier regressions (DCD follows the AUX
+# client, the DDCD latch and its interrupt, the DTR hang-up), built with the
+# emulator's compiler flags.
+out=$(timeout 30 ./build/ags_scc_unit 2>&1)
+rc=$?
+if [ $rc -eq 0 ]; then
+    echo "PASS ags-scc-unit"
+    pass=$((pass + 1))
+else
+    echo "FAIL ags-scc-unit (exit $rc):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # run NAME MAX_CYCLES EXPECTED [extra emulator args...]
 run() {
     name=$1 cycles=$2 expect=$3

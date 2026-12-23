@@ -13,6 +13,11 @@ line 1, proving the wiring:
   FROMAUX  console -> GS telnet session -> channel B tx -> auxline -> client
   TOAUX    client -> --aux -> channel B rx -> GS telnet session -> console
 
+Leaving the session with `disconnect` clears DTR on line 1, and the
+emulator must hang up the AUX TCP client. The test escapes the telnet session
+(CTRL-^ then 'x'), runs `disconnect`, confirms with RETURN, and requires the
+client socket to see EOF.
+
 Usage: ags_aux.py EMULATOR AGS_ROM AGS_IMG
 Only a scratch NVRAM is writable; no console transcripts are saved.
 """
@@ -93,6 +98,7 @@ def main():
                                     stdout=subprocess.DEVNULL, stderr=diag)
 
             buffers = {"con": bytearray(), "aux": bytearray()}
+            aux_hung_up = [False]   # set when the DTR hang-up closes the client
 
             def check_processes():
                 status = proc.poll()
@@ -109,6 +115,12 @@ def main():
                         except BlockingIOError:
                             continue
                         if not data:
+                            if key.data == "aux":
+                                # The DTR hang-up closes the client:
+                                # that is the signal, not an error.
+                                aux_hung_up[0] = True
+                                selector.unregister(key.fileobj)
+                                continue
                             raise RuntimeError("%s console closed" % key.data)
                         buffers[key.data].extend(data)
                     if time.monotonic() >= end:
@@ -192,6 +204,24 @@ def main():
             send("aux", (m_to + "\r\n").encode("ascii"))
             to_ok = wait_for(lambda: m_to.encode("ascii") in buffers["con"], 20)
 
+            # `disconnect` clears DTR on line 1 and must hang up the
+            # AUX client. Leave the session: escape (CTRL-^ then 'x'),
+            # `disconnect`, RETURN. The escape's second character must be
+            # 'x'. `disconnect` then asks "[confirm]", answered with RETURN.
+            stage = "DTR hang-up (disconnect)"
+            send("con", b"\x1e")            # telnet escape, first character
+            pump(0.5)
+            send("con", b"x")               # ...second character: exit session
+            pump(1.5)                       # let it suspend; the EXEC takes over
+            mark = len(buffers["con"])
+            send("con", b"disconnect\r")
+            if not wait_for(lambda: b"[confirm]" in bytes(buffers["con"][mark:]), 15):
+                problems.append("disconnect did not ask to confirm (tail: %r)"
+                                % bytes(buffers["con"][-200:]).decode("ascii", "replace"))
+            send("con", b"\r")              # RETURN confirms
+            if not wait_for(lambda: aux_hung_up[0], 20):
+                problems.append("AUX client was not hung up after disconnect")
+
             if not from_ok:
                 problems.append("FROMAUX marker %s did not reach the AUX client" % m_from)
             if not to_ok:
@@ -248,7 +278,7 @@ def main():
     if not complete or problems:
         print("FAIL: " + "; ".join(dict.fromkeys(problems)), flush=True)
         return 1
-    print("PASS: AUX bytes flow both ways between the TCP client and GS line 1", flush=True)
+    print("PASS: AUX bytes flow both ways and the DTR hang-up closes the client", flush=True)
     return 0
 
 

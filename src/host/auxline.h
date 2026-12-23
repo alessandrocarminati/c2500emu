@@ -3,9 +3,8 @@
  *
  * --aux tcp:PORT listens on 127.0.0.1:PORT and serves one client at a time.
  * Bytes pass unchanged -- there is no telnet negotiation as on the console --
- * and every socket is non-blocking. This is only the listener: connecting it
- * to the SCC channel is not done yet, so on its own nothing reads or writes
- * it yet.
+ * and every socket is non-blocking. The SCC carries them on channel B;
+ * channel B's DCD follows the client and dropping DTR hangs up.
  */
 #ifndef C2500_AUXLINE_H
 #define C2500_AUXLINE_H
@@ -17,6 +16,10 @@
  * the port (and it is logged). Returns 0 on success, -1 (with a message) on a
  * bad spec or a port that cannot be bound, so the start-up stops. */
 int  auxline_open(const char *spec);
+
+/* Whether --aux opened the listener at all, independent of any client (it
+ * lets the SCC tell "no --aux" from "no client yet"). */
+bool auxline_enabled(void);
 
 /* Accept a waiting client and return whether one is connected. While a client
  * is connected, a further one is closed at once. */

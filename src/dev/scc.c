@@ -30,7 +30,9 @@
  *    BRG and the channel counter/timers are stored but not run;
  *  - channel A is the console (host stdio/telnet); channel B is the AUX
  *    line, wired to the --aux TCP byte stream: TX leaves via
- *    auxline_putc and RX drains auxline_getc, both dropped with no client;
+ *    auxline_putc and RX drains auxline_getc, both dropped with no client.
+ *    Channel B's DCD follows the client and dropping DTR (omr bit 1) hangs
+ *    the client up;
  *  - interrupts are delivered: the AGS takes them vectored (vector from ivr,
  *    the UART IRQ vectors 1-8 = 0x40-0x47). scc.c drives an IPL-5 level
  *    source and registers a vector provider with the intc, so c2500_int_ack
@@ -38,7 +40,9 @@
  *    console is polled (CMR2_POLLED), so no interrupts are needed for the
  *    ROM banner.
  *  - the receive line is clean: characters arrive with CHAR_CMP set, no
- *    parity/framing errors; DCD/CTS read asserted and never change;
+ *    parity/framing errors; CTS reads asserted. DCD follows the AUX client on
+ *    channel B with --aux; channel A, and B without --aux, keep the
+ *    constant DCD the model always reported;
  *  - the boot ROM's init "dance": CCR=TBREAK sets
  *    TRSR_BREAK_ACK, which the ROM polls for (up to 10^6 times, else it
  *    hangs at "jmp lights"); it clears on a write-1 to trsr or on the
@@ -64,6 +68,7 @@
 #define TRSR_TX_EMPTY   0x80
 #define TRSR_BREAK_ACK  0x10
 
+#define ICTSR_DDCD 0x20
 #define ICTSR_DCD 0x08
 #define ICTSR_CTS 0x04
 
@@ -103,6 +108,8 @@ struct channel {
     uint8_t rsr;
     bool    tx_en, rx_en;
     bool    break_ack;
+    bool    dcd;      /* carrier state reported in ictsr (channel B) */
+    bool    ddcd;     /* change-in-DCD latch, ictsr bit 5, write-1-to-clear */
     uint8_t fifo[FIFO_DEPTH];
     int     fifo_n;
 };
@@ -132,12 +139,25 @@ static uint8_t trsr_value(const struct channel *c)
 }
 
 /*
+ * The DCD a channel's ictsr reports. With --aux, channel B follows the AUX
+ * TCP client: dcd is the client's connection state, updated in
+ * scc_advance. Channel A, and B without --aux, keep the constant carrier
+ * the model always reported (the ictsr reads DCD|CTS asserted).
+ */
+static bool ch_dcd(const struct channel *c)
+{
+    if (c == &d.ch[1] && auxline_enabled())
+        return c->dcd;
+    return true;
+}
+
+/*
  * Highest-priority pending interrupt type for a channel:
  *   0 = receiver ready, 1 = transmitter ready, 2 = receiver status change.
  * Returns -1 when nothing is pending. The counter/timer (type 3) is not
- * modelled (no baud-rate timing), so it never pends. IER_DCD_CTS and
- * IER_TRSR_73 are likewise inert here: the model holds DCD/CTS constantly
- * asserted with no change bits, and TRSR only carries TX_EMPTY/BREAK_ACK.
+ * modelled (no baud-rate timing), so it never pends. IER_DCD_CTS pends
+ * type 2 while ddcd is latched (a DCD change on channel B);
+ * IER_TRSR_73 stays inert: TRSR only carries TX_EMPTY/BREAK_ACK.
  */
 static int ch_pending_type(const struct channel *c)
 {
@@ -153,6 +173,8 @@ static int ch_pending_type(const struct channel *c)
     if ((c->ier & IER_TX_RDY) && c->tx_en)
         return 1;
     if (c->rsr & rsr_mask)
+        return 2;
+    if ((c->ier & IER_DCD_CTS) && c->ddcd)
         return 2;
     return -1;
 }
@@ -295,7 +317,14 @@ static uint8_t scc_read8(void *o, uint32_t off)
     }
     case 0x18: return c->rsr;
     case 0x19: return trsr_value(c);
-    case 0x1a: return ICTSR_DCD | ICTSR_CTS;
+    case 0x1a: {
+        uint8_t v = ICTSR_CTS;
+        if (ch_dcd(c))
+            v |= ICTSR_DCD;
+        if (c->ddcd)
+            v |= ICTSR_DDCD;
+        return v;
+    }
     case 0x1b: return gsr_value();
     case 0x1c: return c->ier;
     case 0x1e: return c->ivr;
@@ -321,7 +350,18 @@ static void scc_write8(void *o, uint32_t off, uint8_t v)
     case 0x08: c->ctprh = v; break;
     case 0x09: c->ctprl = v; break;
     case 0x0a: c->ctcr = v; break;
-    case 0x0b: c->omr = v; break;
+    case 0x0b: {
+        /* Dropping DTR (omr bit 1) on channel B hangs up the AUX
+         * client -- GS 8.0(9) clears DTR at `disconnect`. DTR low from
+         * the start (the boot value is omr=0x01, RTS on) must not hang
+         * up, so only a 1->0 transition acts. Channel A has no AUX
+         * client. */
+        bool dtr_was = (c->omr & 0x02) != 0;
+        c->omr = v;
+        if (c == &d.ch[1] && dtr_was && (v & 0x02) == 0)
+            auxline_hangup();
+        break;
+    }
     case 0x0c: c->cth = v; break;
     case 0x0d: c->ctl = v; break;
     case 0x0e: c->pcr = v; break;
@@ -330,10 +370,11 @@ static void scc_write8(void *o, uint32_t off, uint8_t v)
         tx_write(c, v); break;
     case 0x18: c->rsr &= (uint8_t)~v; break;               /* write-1-clear */
     case 0x19: if (v & TRSR_BREAK_ACK) c->break_ack = false; break;
+    case 0x1a: if (v & ICTSR_DDCD) c->ddcd = false; break;  /* write-1-clear */
     case 0x1c: c->ier = v; break;
     case 0x1e: c->ivr = v; break;
     case 0x1f: c->icr = v; break;
-    default: break;                                        /* rxfifo, ictsr, fill1 */
+    default: break;                                        /* rxfifo, fill1 */
     }
     update_irq();
 }
@@ -343,22 +384,32 @@ void scc_advance(uint64_t cycles)
     struct channel *a = &d.ch[0];
     struct channel *b = &d.ch[1];
     int ch;
-    bool pushed = false;
+    bool connected;
+    bool changed = false;
 
     (void)cycles;   /* no baud-rate timing: input moves when the guest reads */
     while (a->rx_en && a->fifo_n < FIFO_DEPTH && (ch = console_getc()) >= 0) {
         rx_push(a, (uint8_t)ch);
-        pushed = true;
+        changed = true;
     }
     /* Channel B is the AUX line: accept a waiting client, then move
      * its bytes into channel B's FIFO. Without --aux (or without a client)
      * auxline_connected/getc are no-ops, so channel B stays empty as before. */
-    auxline_connected();
+    connected = auxline_connected();
     while (b->rx_en && b->fifo_n < FIFO_DEPTH && (ch = auxline_getc()) >= 0) {
         rx_push(b, (uint8_t)ch);
-        pushed = true;
+        changed = true;
     }
-    if (pushed)
+    /* With --aux, channel B's DCD follows the AUX client and a change
+     * latches DDCD (ictsr bit 5) so an enabled IER_DCD_CTS can report it.
+     * Without --aux the carrier stays as it is and the ictsr keeps reading
+     * the constant DCD|CTS. */
+    if (auxline_enabled() && b->dcd != connected) {
+        b->dcd = connected;
+        b->ddcd = true;
+        changed = true;
+    }
+    if (changed)
         update_irq();
 }
 
@@ -401,10 +452,12 @@ void scc_info(FILE *fp)
     for (int i = 0; i < 2; i++) {
         const struct channel *c = &d.ch[i];
         fprintf(fp, "scc %c: cmr1=%02x cmr2=%02x tpr=%02x rpr=%02x "
-                "gsr=%02x trsr=%02x rsr=%02x rx%s tx%s fifo=%d "
+                "gsr=%02x trsr=%02x rsr=%02x rx%s tx%s dcd%s dtr%s fifo=%d "
                 "ivr=%02x ier=%02x icr=%02x\n",
                 'A' + i, c->cmr1, c->cmr2, c->tpr, c->rpr, gsr_value(),
                 trsr_value(c), c->rsr, c->rx_en ? "+" : "-",
-                c->tx_en ? "+" : "-", c->fifo_n, c->ivr, c->ier, c->icr);
+                c->tx_en ? "+" : "-", ch_dcd(c) ? "+" : "-",
+                (c->omr & 0x02) ? "+" : "-", c->fifo_n, c->ivr, c->ier,
+                c->icr);
     }
 }
