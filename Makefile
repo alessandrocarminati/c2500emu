@@ -36,9 +36,14 @@ $(BUILD)/m68kmake: $(MUSASHI)/m68kmake.c
 	@mkdir -p $(BUILD)
 	$(CC) -O1 -o $@ $<
 
-$(BUILD)/gen/m68kops.c $(BUILD)/gen/m68kops.h: $(BUILD)/m68kmake $(MUSASHI)/m68k_in.c
+$(BUILD)/gen/m68kops.c $(BUILD)/gen/m68kops.h: $(BUILD)/m68kmake $(MUSASHI)/m68k_in.c patches/musashi-ubsan-shift.patch
 	@mkdir -p $(BUILD)/gen
 	$(BUILD)/m68kmake $(BUILD)/gen $(MUSASHI)/m68k_in.c
+	# Musashi is third-party (do not modify in place): its generated ops
+	# compute bit masks with signed "1 << n" (n up to 31 -> signed shift
+	# overflow, which UBSan flags on full IOS/GS boots). The unsigned-literal
+	# patch is applied on top of the GENERATED file only; see its header.
+	patch --forward -p1 < patches/musashi-ubsan-shift.patch
 
 M68K_CFLAGS = $(CPPFLAGS) -I$(MUSASHI) $(CFLAGS) -w
 

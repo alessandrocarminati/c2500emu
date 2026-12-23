@@ -1,0 +1,170 @@
+Musashi (third-party CPU core, src/cpu/musashi/ -- do not modify in place):
+the generated op file computes bit masks with a signed literal shift,
+e.g. "uint mask = 1 << (DX & 0x1f);" and "1<<(width-1)" (width up to 32).
+A shift count of 31 overflows int, which UBSan reports as
+
+    build/gen/m68kops.c:NNNN: runtime error: left shift of 1 by 31 places
+    cannot be represented in type 'int'
+
+(caught by the ASan+UBSan gate on full IOS/GS boots). Make the literals
+unsigned: "1u << n" is well defined for n in 0..31 and produces the same
+bits as the signed shift did on every platform this builds for, so the
+emulated behaviour is unchanged.
+
+This patch applies to the GENERATED file (build/gen/m68kops.c, produced by
+m68kmake from musashi's m68k_in.c), never to the musashi tree itself. The
+Makefile applies it right after generation:
+
+    patch --forward -p1 < patches/musashi-ubsan-shift.patch
+
+The generated file is deterministic, so the patch applies cleanly; if a
+musashi update makes it fail, the build stops here -- regenerate this patch
+against the new build/gen/m68kops.c (fix the 1u<< sites, then
+"diff -u --label a/build/gen/m68kops.c --label b/build/gen/m68kops.c").
+
+--- a/build/gen/m68kops.c
++++ b/build/gen/m68kops.c
+@@ -4838,7 +4838,7 @@
+ static void m68k_op_bchg_32_r_d(void)
+ {
+ 	uint* r_dst = &DY;
+-	uint mask = 1 << (DX & 0x1f);
++	uint mask = 1u << (DX & 0x1f);
+ 
+ 	FLAG_Z = *r_dst & mask;
+ 	*r_dst ^= mask;
+@@ -4947,7 +4947,7 @@
+ static void m68k_op_bchg_32_s_d(void)
+ {
+ 	uint* r_dst = &DY;
+-	uint mask = 1 << (OPER_I_8() & 0x1f);
++	uint mask = 1u << (OPER_I_8() & 0x1f);
+ 
+ 	FLAG_Z = *r_dst & mask;
+ 	*r_dst ^= mask;
+@@ -5056,7 +5056,7 @@
+ static void m68k_op_bclr_32_r_d(void)
+ {
+ 	uint* r_dst = &DY;
+-	uint mask = 1 << (DX & 0x1f);
++	uint mask = 1u << (DX & 0x1f);
+ 
+ 	FLAG_Z = *r_dst & mask;
+ 	*r_dst &= ~mask;
+@@ -5165,7 +5165,7 @@
+ static void m68k_op_bclr_32_s_d(void)
+ {
+ 	uint* r_dst = &DY;
+-	uint mask = 1 << (OPER_I_8() & 0x1f);
++	uint mask = 1u << (OPER_I_8() & 0x1f);
+ 
+ 	FLAG_Z = *r_dst & mask;
+ 	*r_dst &= ~mask;
+@@ -6493,7 +6493,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -6545,7 +6545,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -6597,7 +6597,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -6649,7 +6649,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -6701,7 +6701,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -6753,7 +6753,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -6805,7 +6805,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -6857,7 +6857,7 @@
+ 		FLAG_V = VFLAG_CLEAR;
+ 		FLAG_C = CFLAG_CLEAR;
+ 
+-		for(bit = 1<<(width-1);bit && !(data & bit);bit>>= 1)
++		for(bit = 1u<<(width-1);bit && !(data & bit);bit>>= 1)
+ 			offset++;
+ 
+ 		REG_D[(word2>>12)&7] = offset;
+@@ -7789,7 +7789,7 @@
+ static void m68k_op_bset_32_r_d(void)
+ {
+ 	uint* r_dst = &DY;
+-	uint mask = 1 << (DX & 0x1f);
++	uint mask = 1u << (DX & 0x1f);
+ 
+ 	FLAG_Z = *r_dst & mask;
+ 	*r_dst |= mask;
+@@ -7898,7 +7898,7 @@
+ static void m68k_op_bset_32_s_d(void)
+ {
+ 	uint* r_dst = &DY;
+-	uint mask = 1 << (OPER_I_8() & 0x1f);
++	uint mask = 1u << (OPER_I_8() & 0x1f);
+ 
+ 	FLAG_Z = *r_dst & mask;
+ 	*r_dst |= mask;
+@@ -8044,7 +8044,7 @@
+ 
+ static void m68k_op_btst_32_r_d(void)
+ {
+-	FLAG_Z = DY & (1 << (DX & 0x1f));
++	FLAG_Z = DY & (1u << (DX & 0x1f));
+ }
+ 
+ 
+@@ -8122,7 +8122,7 @@
+ 
+ static void m68k_op_btst_32_s_d(void)
+ {
+-	FLAG_Z = DY & (1 << (OPER_I_8() & 0x1f));
++	FLAG_Z = DY & (1u << (OPER_I_8() & 0x1f));
+ }
+ 
+ 
