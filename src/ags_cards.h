@@ -26,7 +26,8 @@ typedef struct ags_port {
     uint8_t mac[6];
 } ags_port;
 
-#define AGS_CARD_MAX_PORTS 2   /* csc-e has one Ethernet port; room for more */
+#define AGS_CARD_MAX_PORTS 4   /* csc-mci: 2 serial and 2 Ethernet */
+#define AGS_MCI_SERIAL_PORTS 2 /* csc-mci ports 0-1; 2-3 are Ethernet */
 
 typedef struct ags_card {
     const char *model;                    /* canonical model name (lowercase) */
@@ -53,8 +54,8 @@ int ags_parse_mac(const char *s, uint8_t mac[6]);
 /* --card MODEL[@SLOT][,KEY=VALUE]...: fit a card and configure it. The first
  * part is MODEL@SLOT, or MODEL alone for the lowest free slot of that model
  * (MODEL@ with no slot is an error). Each later part is KEY=VALUE: a port name
- * (eth for csc-e, s0/s1 for csc-mci) sets that port's backend, mac (csc-e
- * only) sets its address. Splits `arg` in place at the commas so the values
+ * (eth for csc-e; s0/s1/e0/e1 for csc-mci) sets that port's backend, mac sets
+ * the address of eth or e0 (e1 gets the next one). Splits `arg` in place at the commas so the values
  * keep pointing into argv. Rejects unknown models, slots outside the model's
  * range, duplicates, a full cage, unknown or repeated keys, a missing '=', an
  * empty value and an empty part. 0 on success, -1 (message on stderr)
@@ -69,17 +70,18 @@ int ags_hw_validate(const ags_hw *hw);
 /* Find a declared card by model@slot (model case-insensitive), or NULL. */
 ags_card *ags_card_find(ags_hw *hw, const char *model, unsigned slot);
 
-/* Number of ports the card's model defines (csc-e: 1 Ethernet, csc-mci: 2
- * serial, nvram: 0). 0 for an unknown model. */
+/* Number of ports the card has (csc-e: 1 Ethernet, nvram: 0). A csc-mci has 2
+ * serial ports, plus 2 Ethernet ones when --card names e0 or e1. 0 for an
+ * unknown model. */
 int ags_card_n_ports(const ags_card *card);
 
 /* Name of one of the card's ports as --card spells it in KEY=VALUE: "eth" for
- * the csc-e Ethernet port, "s0"/"s1" for the csc-mci serial channels. NULL
+ * the csc-e Ethernet port, "s0"/"s1" and "e0"/"e1" for the csc-mci. NULL
  * when the model is unknown or `port` is out of range. */
 const char *ags_port_name(const ags_card *card, int port);
 
 /* Find the port of a fitted card named MODEL@SLOT/NAME (NAME as --card spells
- * it: eth, s0, s1); *port receives the port index and the card is returned, or
+ * it: eth, s0, s1, e0, e1); *port receives the port index and the card is returned, or
  * NULL when the selector is malformed, the card is not fitted or NAME is not
  * one of the card's ports. */
 ags_card *ags_find_port(ags_hw *hw, const char *sel, int *port);

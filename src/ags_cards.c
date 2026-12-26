@@ -19,10 +19,10 @@ struct ags_model {
     const char *const *port_names; /* per-port names, NULL when n_ports is 0 */
 };
 
-/* The port names --card spells: the csc-e Ethernet port is "eth", the two
- * csc-mci serial channels are "s0" and "s1". */
+/* The port names --card spells: the csc-e Ethernet port is "eth", the csc-mci
+ * serial channels are "s0" and "s1", its Ethernet channels "e0" and "e1". */
 static const char *const csc_e_port_names[] = { "eth" };
-static const char *const csc_mci_port_names[] = { "s0", "s1" };
+static const char *const csc_mci_port_names[] = { "s0", "s1", "e0", "e1" };
 
 static const struct ags_model ags_models[] = {
     /* CSC-E Ethernet: the 3COM slots 0-4 of the Multibus I/O window
@@ -31,10 +31,11 @@ static const struct ags_model ags_models[] = {
     /* Multibus NVRAM card: the single NVRAM slot of the memory window
      * (0x020B0000). No ports. */
     { "nvram", 1, 0, AGS_PORT_ETHERNET, NULL },
-    /* CSC-MCI synchronous serial controller: Multibus I/O units 0-7
-     * (0x0210C000 + unit*0x40). The CSC-2T profile carries 2
-     * high-speed serial channels; the data path is a later stage. */
-    { "csc-mci", AGS_CSC_MCI_SLOTS, 2, AGS_PORT_SERIAL, csc_mci_port_names },
+    /* CSC-MCI controller: Multibus I/O units 0-7 (0x0210C000 + unit*0x40).
+     * 2 serial channels, and 2 Ethernet ones on the card version that has
+     * them: ags_card_n_ports counts those only when one is named.
+     * port_kind is the kind of port 0. */
+    { "csc-mci", AGS_CSC_MCI_SLOTS, 4, AGS_PORT_SERIAL, csc_mci_port_names },
 };
 
 static const struct ags_model *ags_model_find(const char *name)
@@ -57,19 +58,27 @@ ags_card *ags_card_find(ags_hw *hw, const char *model, unsigned slot)
 int ags_card_n_ports(const ags_card *card)
 {
     const struct ags_model *m = ags_model_find(card->model);
-    return m ? m->n_ports : 0;
+    if (!m)
+        return 0;
+    if (!strcmp(m->name, "csc-mci")) {
+        for (int i = AGS_MCI_SERIAL_PORTS; i < m->n_ports; i++)
+            if (card->ports[i].named)
+                return m->n_ports;
+        return AGS_MCI_SERIAL_PORTS;
+    }
+    return m->n_ports;
 }
 
 const char *ags_port_name(const ags_card *card, int port)
 {
     const struct ags_model *m = ags_model_find(card->model);
-    if (!m || port < 0 || port >= m->n_ports)
+    if (!m || port < 0 || port >= ags_card_n_ports(card))
         return NULL;
     return m->port_names[port];
 }
 
 /* Find the port of a fitted card named MODEL@SLOT/NAME, NAME being one of the
- * port names --card uses (eth, s0, s1). *port receives the port index and the
+ * port names --card uses (eth, s0, s1, e0, e1). *port receives the port index and the
  * card is returned, or NULL when the selector is malformed, the card is not
  * fitted, or NAME is not one of the card's ports. The nvram card has no ports,
  * so it never matches. */
@@ -206,7 +215,7 @@ static ags_card *ags_card_fit(ags_hw *hw, const char *model, unsigned slot,
 }
 
 /* Comma-separated list of the KEY names a model accepts in --card: its port
- * names, plus "mac" when it has an Ethernet port. Used by the unknown-key
+ * names, plus "mac" when it can have an Ethernet port. Used by the unknown-key
  * error so the message can name what is valid. */
 static void ags_model_keys(const struct ags_model *m, char *buf, size_t bufsz)
 {
@@ -219,7 +228,7 @@ static void ags_model_keys(const struct ags_model *m, char *buf, size_t bufsz)
             break;
         n += (size_t)w;
     }
-    if (m->port_kind == AGS_PORT_ETHERNET && m->n_ports > 0 && n + 1 < bufsz) {
+    if (m->n_ports > 0 && n + 1 < bufsz) {
         int w = snprintf(buf + n, bufsz - n, "%smac", n ? ", " : "");
         if (w > 0)
             n += (size_t)w;
@@ -342,8 +351,7 @@ int ags_declare_card(ags_hw *hw, char *arg)
             ags_port *pt = &c->ports[port];
             pt->spec = value;         /* points into argv */
             pt->named = true;
-        } else if (!strcmp(key, "mac") &&
-                   m->port_kind == AGS_PORT_ETHERNET && m->n_ports > 0) {
+        } else if (!strcmp(key, "mac") && m->n_ports > 0) {
             if (mac_given) {
                 fprintf(stderr, "--card %s: key 'mac' is repeated\n", model);
                 return -1;
@@ -355,9 +363,16 @@ int ags_declare_card(ags_hw *hw, char *arg)
                 return -1;
             }
             mac_given = true;
-            ags_port *pt = &c->ports[0];   /* the csc-e Ethernet port */
-            pt->has_mac = true;
-            memcpy(pt->mac, mac, sizeof mac);
+            /* The first Ethernet port gets the address, the next one the
+             * following address. */
+            int eth0 = m->port_kind == AGS_PORT_ETHERNET ? 0
+                                                         : AGS_MCI_SERIAL_PORTS;
+            for (int i = eth0; i < m->n_ports; i++) {
+                ags_port *pt = &c->ports[i];
+                pt->has_mac = true;
+                memcpy(pt->mac, mac, sizeof mac);
+                pt->mac[5] = (uint8_t)(mac[5] + (i - eth0));
+            }
         } else {
             char keys[64];
             ags_model_keys(m, keys, sizeof keys);
@@ -366,6 +381,12 @@ int ags_declare_card(ags_hw *hw, char *arg)
             return -1;
         }
         part = next ? next + 1 : NULL;
+    }
+    if (mac_given && m->port_kind != AGS_PORT_ETHERNET &&
+        ags_card_n_ports(c) <= AGS_MCI_SERIAL_PORTS) {
+        fprintf(stderr, "--card %s: mac needs an Ethernet port (e0 or e1)\n",
+                model);
+        return -1;
     }
     return 0;
 }
@@ -398,8 +419,8 @@ int ags_hw_validate(const ags_hw *hw)
             const ags_port *pt = &c->ports[p];
             /* A configured port (--card named it) carries a UDP frame
              * backend or none: tap: is not wired for the CSC-E, and the
-             * CSC-MCI carries HDLC frames. --card can only name a port of
-             * the model's own type, so the old port-type and
+             * CSC-MCI carries HDLC or Ethernet frames. --card can only name
+             * a port of the model's own type, so the old port-type and
              * port-existence checks are gone: they can no longer fail. */
             if (pt->named && pt->spec && strcmp(pt->spec, "none") != 0 &&
                 strncmp(pt->spec, "udp:", 4) != 0) {

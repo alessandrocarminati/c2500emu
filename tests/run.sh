@@ -505,6 +505,40 @@ if [ -z "$QUICK" ]; then
     fi
 fi
 
+# The same test on Ethernet port e0 of a CSC-MCI: GS 8.0(9) on the CSC/2, and
+# IOS 11.2 built from source on the CSC/3 and CSC/4 (it has no CSC-E driver).
+# CISCO_IOS_BUILD is the build directory of the cisco-ios repository.
+if [ -z "$QUICK" ]; then
+    CISCO_IOS_BUILD=${CISCO_IOS_BUILD:-$HOME/src/cisco-ios/build}
+    for spec in "ags-mci-ethernet|software/ags/bl/bl.4.1-4.bin|software/ags/os/ags-iz-l-80-9.bin|--decnet" \
+        "ags-mci-ethernet-csc3|$CISCO_IOS_BUILD/roms/CSC3/rom.bin|$CISCO_IOS_BUILD/roms/AGS-ios/rom.bin|--platform csc3 --warm-up" \
+        "ags-mci-ethernet-csc4|$CISCO_IOS_BUILD/roms/CSC4/rom.bin|$CISCO_IOS_BUILD/roms/AGS-ios/rom.bin|--platform csc4 --warm-up"; do
+        IFS='|' read -r name rom img opts <<EOF
+$spec
+EOF
+        if ! command -v python3 >/dev/null; then
+            echo "SKIP $name (missing python3)"
+            skip=$((skip + 1))
+        elif [ ! -e "$rom" ] || [ ! -e "$img" ]; then
+            echo "SKIP $name (missing $rom or $img)"
+            skip=$((skip + 1))
+        else
+            # shellcheck disable=SC2086 # opts is a word list
+            out=$(timeout -k 10s 400s python3 -I tests/ags_ethernet.py "$EMU" \
+                "$rom" "$img" --mci $opts 2>&1)
+            rc=$?
+            if [ $rc -eq 0 ]; then
+                echo "PASS $name"
+                pass=$((pass + 1))
+            else
+                echo "FAIL $name (exit $rc):"
+                printf '%s\n' "$out" | sed 's/^/    /'
+                fail=$((fail + 1))
+            fi
+        fi
+    done
+fi
+
 # AGS CSC-E two-router Ethernet pair: two emulated AGS routers, each
 # with a CSC-E card, joined CSC-E-to-CSC-E over a direct UDP link (no
 # udpswitch). Both boot GS 8.0(9), ping each other both ways before and after
@@ -587,6 +621,14 @@ if [ -e "$AGS_ROM" ]; then
     cli_good --platform ags --card csc-e@0,mac=02:00:00:00:00:05
     cli_good --platform ags --card CSC-E@0                         # names case-insensitive
     cli_good --platform ags --card csc-e@3,mac=02:00:00:00:03:07
+    # csc-mci Ethernet ports: e0/e1, with mac= for e0 and the next address for e1
+    cli_good --platform ags --card csc-mci@0,e0=none
+    cli_good --platform ags --card csc-mci@7,s0=none,mac=02:00:00:00:00:05,e1=none
+    cli_bad --platform ags --card csc-mci@0,e2=none
+    cli_bad --platform ags --card csc-mci@0,e0=tap:tap0
+    cli_bad --platform ags --card csc-mci@0,mac=02:00:00:00:00:05  # no Ethernet port
+    cli_bad --platform ags --card csc-mci@0,e0=none,mac=02:00:00:00:00:01 \
+        --card csc-e@0,mac=02:00:00:00:00:02                   # duplicate of e1
     # --aux tcp:PORT is the AGS AUX listener. tcp:0 starts (the kernel
     # picks the port); a bad spec or the 2500 platform is rejected (exit 1).
     cli_good --platform ags --aux tcp:0

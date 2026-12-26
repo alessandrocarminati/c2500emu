@@ -33,6 +33,10 @@
  * synchronous serial channels (CSC-2T profile: 2). NULL if the unit is out of
  * range. */
 const io_region *ags_mci_region(int unit, int n_serial);
+/* Give a fitted unit `n_ether` Ethernet channels, numbered after its serial
+ * ones. The first has station address `mac`, each further one the next address
+ * (last byte + 1). ags_mci_region leaves a unit without any. */
+void ags_mci_set_ethernet(int unit, int n_ether, const uint8_t mac[6]);
 void ags_mci_reset(void);
 void ags_mci_state(state *s);
 void ags_mci_info(FILE *fp);

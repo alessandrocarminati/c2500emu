@@ -33,9 +33,12 @@ is fitted by `--nvram FILE` (or `--card nvram@0`; `--card nvram` alone fits it
 with no file); a CSC-E Ethernet card (`csc-e@0`..`csc-e@4`) is fitted
 by `--card`, whose `eth=` key carries one Ethernet frame per `udp:`
 datagram (as `--eth0` on the 2500) or `eth=none`. A
-CSC-MCI synchronous serial controller (`csc-mci@0`..`csc-mci@7`, 2 serial
-channels per unit) is fitted by `--card csc-mci@0`; GS creates the serial
-interfaces, but their data path is not emulated yet. The CSC1 board variant
+CSC-MCI controller (`csc-mci@0`..`csc-mci@7`) is fitted by `--card csc-mci@0`:
+2 serial ports, `s0` and `s1` (one HDLC frame per `udp:` datagram), plus 2
+Ethernet ports, `e0` and `e1`, when `--card` names one of them. `mac=` sets the
+address of `e0`, and `e1` gets the next one. GS 8.0(9) drives both the CSC-E and
+the CSC-MCI; IOS 11.2 has no CSC-E driver, so give it a CSC-MCI, for example
+`--platform csc3 --card csc-mci@0,e0=udp:7000:127.0.0.1:7001`. The CSC1 board variant
 (`--platform csc1`, a 68000) is not supported yet: its 24 address bits cannot
 reach the AGS ROM and I/O addresses.
 `ags-nvram.bin` holds a configuration with Ethernet0 at `172.16.1.1/24`; use

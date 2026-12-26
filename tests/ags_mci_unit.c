@@ -80,11 +80,12 @@ enum { CMD_RESET = 1, CMD_SELECT = 3, CMD_MEMD_SELECT = 4, CMD_RX_SELECT = 5,
        CMD_CONDITIONS = 10, CMD_RX_MOVE = 11, CMD_INTERRUPT = 12,
        CMD_RX_FLUSH = 13, CMD_TX0_RESERVE = 14, CMD_TX1_RESERVE = 15,
        CMD_OVERHEAD = 21, CMD_BUFFERSIZE = 22, CMD_TX_ALLOCATE = 23,
-       CMD_STATUS = 32, CMD_CARRIER = 37, CMD_TX0_START = 39,
+       CMD_STATUS = 32, CMD_STATION = 33, CMD_AF_SELECT = 34,
+       CMD_AF_READ = 35, CMD_AF_WRITE = 36, CMD_CARRIER = 37, CMD_TX0_START = 39,
        CMD_TX1_START = 40, CMD_RX_ALLOCATE = 41 };
 enum { RSP_OK = 0, RSP_FNV = 0x8005, RSP_IVO = 0x8006, RSP_CMD = 0x8008,
        IF_ENABLE = 0, IF_DISABLE = 1, IF_LOOPBACK = 2, COND_DCD = 0x4000,
-       RX_OFFSET = 48, BUFFER_WORDS = 760,
+       RX_OFFSET = 48, ETH_OFFSET = 43, BUFFER_WORDS = 760,
        SLOT_WORDS = 810, MAX_FRAME = 4500, IRQ = 3 };
 
 #define REQUIRE(expr) do { \
@@ -737,6 +738,124 @@ static bool test_snapshot(void)
     return true;
 }
 
+/* Ethernet: channels 2 and 3 of unit 0, channel 2 on links[0]. The filter is
+ * set as the driver does: bit 8 for the station address, bit 9 for broadcast. */
+static const uint8_t eth_mac[6] = { 2, 0, 0, 0, 0x10, 1 };
+static bool eth_prepare(void)
+{
+    ags_mci_set_ethernet(0, 2, eth_mac);
+    ags_mci_attach(0, 0, NULL);
+    ags_mci_attach(0, 2, links[0].net);
+    REQUIRE(prepare(1, BUFFER_WORDS));
+    REQUIRE(command(CMD_SELECT, 2) == RSP_OK);
+    REQUIRE(command(CMD_RX_ALLOCATE, ETH_OFFSET) == RSP_OK);
+    REQUIRE(command(CMD_RX_ALLOCATE, ETH_OFFSET) == RSP_OK);
+    REQUIRE(command(CMD_AF_SELECT, 0) == RSP_OK);
+    for (int i = 0; i < 0x7ff; i++)
+        REQUIRE(command(CMD_AF_WRITE, 0) == RSP_OK);
+    for (int i = 0; i < 6; i++) {
+        REQUIRE(command(CMD_AF_SELECT, (uint16_t)(i << 8 | eth_mac[i])) == RSP_OK);
+        REQUIRE(command(CMD_AF_WRITE, 0x100) == RSP_OK);
+        REQUIRE(command(CMD_AF_SELECT, (uint16_t)(i << 8 | 0xff)) == RSP_OK);
+        REQUIRE(command(CMD_AF_WRITE, 0x200) == RSP_OK);
+    }
+    REQUIRE(command(CMD_STATUS, IF_ENABLE) == RSP_OK);
+    REQUIRE(command(CMD_CONDITIONS, 2) == RSP_OK);
+    return true;
+}
+
+static bool eth_id(void)
+{
+    REQUIRE(eth_prepare());
+    REQUIRE(command(CMD_SELECT, 0) == RSP_OK && argument() == 1);
+    REQUIRE(command(CMD_STATION, 0) == RSP_FNV);
+    REQUIRE(command(CMD_AF_SELECT, 0) == RSP_FNV);
+    REQUIRE(command(CMD_SELECT, 4) == 0x8003);
+    REQUIRE(command(CMD_SELECT, 3) == RSP_OK && argument() == 0);
+    REQUIRE(command(CMD_STATION, 5) == RSP_OK && argument() == 2);
+    REQUIRE(command(CMD_STATION, 6) == RSP_FNV);
+    REQUIRE(command(CMD_SELECT, 2) == RSP_OK && argument() == 0);
+    for (int i = 0; i < 6; i++)
+        REQUIRE(command(CMD_STATION, i) == RSP_OK && argument() == eth_mac[i]);
+    REQUIRE(state_save(snapshot_path) == 0);
+    REQUIRE(command(CMD_AF_SELECT, 0x0010) == RSP_OK && command(CMD_AF_WRITE, 0xbeef) == RSP_OK);
+    REQUIRE(command(CMD_AF_SELECT, 0x0010) == RSP_OK && command(CMD_AF_READ, 0) == RSP_OK && argument() == 0xbeef);
+    REQUIRE(state_load(snapshot_path) == 0);
+    REQUIRE(command(CMD_AF_SELECT, 0x0010) == RSP_OK && command(CMD_AF_READ, 0) == RSP_OK && argument() == 0);
+    REQUIRE(command(CMD_AF_SELECT, 0x0002) == RSP_OK && command(CMD_AF_READ, 0) == RSP_OK && argument() == 0x100);
+    return true;
+}
+
+static bool eth_rx(void)
+{
+    REQUIRE(eth_prepare());
+    uint8_t f[1515] = { 2, 0, 0, 0, 0x10, 1, 2, 0, 0, 0xaa, 0xbb, 1, 8, 0 };
+    f[14] = 0x45;
+    REQUIRE(inject(0, f, 20));
+    ags_mci_poll();
+    REQUIRE(command(CMD_RX_SETUP, 0) == RSP_OK && argument() == 2);
+    REQUIRE(r->read16(r->opaque, R_RXLENGTH) == 60);
+    REQUIRE(r->read16(r->opaque, R_RXSTATUS) == 0x100);
+    REQUIRE(command(CMD_RX_SELECT, ETH_OFFSET + 7) == RSP_OK);
+    REQUIRE(r->read16(r->opaque, R_READ) == 0x4500);
+    REQUIRE(command(CMD_RX_FLUSH, 0) == RSP_OK);
+    REQUIRE(inject(0, f, 1514));
+    ags_mci_poll();
+    REQUIRE(command(CMD_RX_SETUP, 0) == RSP_OK && argument() == 2);
+    REQUIRE(command(CMD_RX_FLUSH, 0) == RSP_OK);
+    f[5] = 9;
+    REQUIRE(inject(0, f, 60));
+    ags_mci_poll();
+    f[5] = 1;
+    REQUIRE(inject(0, f, 13));
+    REQUIRE(inject(0, f, 1515));
+    ags_mci_poll();
+    REQUIRE(command(CMD_RX_SETUP, 0) == RSP_OK && argument() == 0xffff);
+    memset(f, 0xff, 6);
+    REQUIRE(inject(0, f, 60));
+    ags_mci_poll();
+    REQUIRE(command(CMD_RX_SETUP, 0) == RSP_OK && argument() == 2);
+    REQUIRE(r->read16(r->opaque, R_RXSTATUS) == 0x200);
+    return true;
+}
+
+static bool eth_tx(void)
+{
+    REQUIRE(eth_prepare());
+    uint8_t want[60] = { 2, 0, 0, 0, 0x10, 1, 2, 0, 0, 0, 0x10, 1, 0x90, 0, 7 };
+    /* odd 0: HEARSELF brings the frame back; odd 1: ODDALIGN, no echo. */
+    for (int odd = 0; odd < 2; odd++) {
+        REQUIRE(command(CMD_SELECT, 2) == RSP_OK);
+        REQUIRE(command(CMD_TX0_RESERVE, 0) == RSP_OK);
+        REQUIRE(command(CMD_TX0_SELECT, 0) == RSP_OK);
+        uint8_t raw[18] = { 0 };
+        memcpy(raw + odd, want, 15);
+        for (int i = 0; i < 16; i += 2)
+            r->write16(r->opaque, R_WRITE0, be16(raw + i));
+        REQUIRE(command(CMD_TX0_START, (uint16_t)(odd ? 0x4000 | 15 : 0x8000 | 15)) == RSP_OK);
+        REQUIRE(received(0, want, 60));
+        REQUIRE(command(CMD_CONDITIONS, 2) == RSP_OK && argument() == 1);
+        REQUIRE(command(CMD_RX_SETUP, 0) == RSP_OK && argument() == (odd ? 0xffff : 2));
+        if (!odd)
+            REQUIRE(command(CMD_RX_FLUSH, 0) == RSP_OK);
+    }
+    return true;
+}
+/* The other tests expect a serial-only unit, also after a failure here. */
+static bool with_ethernet(bool (*body)(void))
+{
+    bool ok = body();
+    ags_mci_attach(0, 2, NULL);
+    ags_mci_set_ethernet(0, 0, eth_mac);
+    return ok;
+}
+
+static bool test_eth_id(void) { return with_ethernet(eth_id); }
+
+static bool test_eth_rx(void) { return with_ethernet(eth_rx); }
+
+static bool test_eth_tx(void) { return with_ethernet(eth_tx); }
+
 int main(void)
 {
     const struct { const char *name; bool (*run)(void); } tests[] = {
@@ -753,7 +872,10 @@ int main(void)
         { "udp-truncation", test_udp_truncation },
         { "carrier", test_carrier },
         { "reset-recovery", test_reset },
-        { "snapshot-roundtrip", test_snapshot }
+        { "snapshot-roundtrip", test_snapshot },
+        { "eth-identify", test_eth_id },
+        { "eth-receive", test_eth_rx },
+        { "eth-transmit", test_eth_tx }
     };
     unsigned passed = 0, failed = 0;
     log_verbosity = LOG_ERROR;

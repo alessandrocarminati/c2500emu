@@ -1,5 +1,6 @@
-/* AGS CSC-MCI synchronous serial controller: one 0x40-byte register
- * file per Multibus I/O unit, command/argument protocol over cmdreg/argreg.
+/* AGS CSC-MCI serial and Ethernet controller: one 0x40-byte register
+ * file per Multibus I/O unit (0x0210C000 + unit*0x40),
+ * command/argument protocol over cmdreg/argreg.
  *
  * Identification: the presence probe (a read of offset 0),
  * MCI_CMD_VERSION identity (the high byte of the hardware version must be
@@ -23,6 +24,15 @@
  * HDLC packets minus flags and FCS -- address, control, type, payload -- one
  * per backend datagram, the HD64570 contract. Commands beyond this set are
  * logged and answered MCI_RSP_ERR_CMD rather than faked.
+ *
+ *
+ * Ethernet channels: MCI_CMD_SELECT answers MCI_TYPE_ETHER, MCI_CMD_STATION
+ * reads the station address, and the AF_* commands fill the address filter,
+ * one word per value of each destination address byte.
+ * Frames are whole Ethernet frames without FCS, one per backend datagram, the
+ * CSC-E contract. TX_START's argument carries flags above the byte count;
+ * MCI_TX_HEARSELF returns the keepalive to the sender, without which IOS 11.2
+ * takes the line protocol down.
  *
  * Register layout, byte offsets:
  *   0x00 cmdreg  0x02 argreg  0x04 readreg  0x08 write0reg  0x0C write1reg
@@ -60,6 +70,8 @@ enum { MCI_CMD_VERSION = 0, MCI_CMD_RESET = 1, MCI_CMD_MEMSIZE = 2,
        MCI_CMD_MEMA_READ = 18, MCI_CMD_MEMA_WRITE = 19,
        MCI_CMD_MEMA_SELECT = 20, MCI_CMD_OVERHEAD = 21, MCI_CMD_BUFFERSIZE = 22,
        MCI_CMD_TX_ALLOCATE = 23, MCI_CMD_LIGHTS = 24, MCI_CMD_STATUS = 32,
+       MCI_CMD_STATION = 33, MCI_CMD_AF_SELECT = 34, MCI_CMD_AF_READ = 35,
+       MCI_CMD_AF_WRITE = 36,
        MCI_CMD_CARRIER = 37, MCI_CMD_ERRORS = 38, MCI_CMD_TX0_START = 39,
        MCI_CMD_TX1_START = 40, MCI_CMD_RX_ALLOCATE = 41, MCI_CMD_APPLIQUE = 42,
        MCI_CMD_CLOCKRATE = 43, MCI_CMD_CLOCKTYPE = 44, MCI_CMD_DELAY = 45,
@@ -94,6 +106,16 @@ enum { MCI_COND_ERROR = 0x8000, MCI_COND_DCD = 0x4000, MCI_COND_MASK = 0x00FF };
 #define AGS_MCI_MAX_TX    32
 #define AGS_MCI_RXQ       64
 #define AGS_MCI_MAX_FRAME 4500
+/* Ethernet: the filter address is (byte number << 8) | byte value, of which
+ * the driver uses 0x7FF words; the FSM bits that
+ * matched are the high byte of rxstatus. */
+#define AGS_MCI_AF_WORDS  0x800
+#define AGS_MCI_AF_MASK   0xFF00
+#define ETH_HDR   14
+#define ETH_MIN   60                    /* without FCS */
+#define ETH_MAX   1514
+/* TX_START flags, Ethernet only. */
+enum { MCI_TX_HEARSELF = 0x8000, MCI_TX_ODDALIGN = 0x4000, MCI_TX_LEN = 0x3FFF };
 
 /* One RX buffer per channel: the slots RX_ALLOCATE assigned, and the word
  * offset inside a slot where a received frame is placed (48 for serial HDLC). */
@@ -110,6 +132,10 @@ struct mci_rxq_ent { uint8_t ch; uint8_t slot; uint16_t len; };
 struct ags_mci_unit {
     bool     fitted;
     int      n_serial;          /* synchronous serial channels (CSC-2T: 2) */
+    int      n_ether;           /* Ethernet channels, after the serial ones */
+    uint8_t  mac[AGS_MCI_MAX_CHAN][6];
+    uint16_t af[AGS_MCI_MAX_CHAN][AGS_MCI_AF_WORDS]; /* address filters */
+    uint16_t af_ptr;            /* address set by AF_SELECT */
     uint8_t  regs[AGS_MCI_STRIDE];
     uint16_t hw_version, sw_version, capability, mema_size, memd_size;
     /* Controller buffer memory (checked by the memory test): memd is
@@ -288,8 +314,31 @@ static struct ags_mci_unit units[AGS_MCI_UNITS];
 static io_region regions[AGS_MCI_UNITS];
 static bool regions_inited;
 
+static int mci_n_chan(const struct ags_mci_unit *u)
+{
+    return u->n_serial + u->n_ether;
+}
+
+static bool mci_is_ether(const struct ags_mci_unit *u, int ch)
+{
+    return ch >= u->n_serial && ch < mci_n_chan(u);
+}
+
+/* The filter's FSM bits that every destination address byte has set; 0 when
+ * the channel does not accept the address. */
+static uint16_t mci_af_match(const struct ags_mci_unit *u, int ch,
+                             const uint8_t dst[6])
+{
+    uint16_t match = AGS_MCI_AF_MASK;
+    for (int i = 0; i < 6; i++)
+        match &= u->af[ch][i << 8 | dst[i]];
+    return match;
+}
+
 static void mci_reset_unit(struct ags_mci_unit *u)
 {
+    memset(u->af, 0, sizeof u->af);
+    u->af_ptr = 0;
     memset(u->regs, 0, sizeof u->regs);
     u->mema_ptr = 0;
     u->read_ptr = u->write0_ptr = u->write1_ptr = 0;
@@ -349,15 +398,26 @@ static void mci_raise_irq(struct ags_mci_unit *u)
 }
 
 /* Place a received frame in the channel's next free RX buffer at the offset
- * RX_ALLOCATE gave (word 48 for serial HDLC), queue it for RX_SETUP and raise
- * the interrupt. Drops silently when there is no buffer or the queue is full
+ * RX_ALLOCATE gave (word 48 for serial HDLC, 43 for Ethernet), queue it for
+ * RX_SETUP and raise the interrupt. An Ethernet channel first drops frames of
+ * illegal size and those its address filter rejects. Drops silently when there is no buffer or the queue is full
  * (a receiver overrun on real hardware). */
 static void mci_rx_deliver(struct ags_mci_unit *u, int ch,
                            const uint8_t *f, int len)
 {
-    if (ch < 0 || ch >= u->n_serial || ch >= AGS_MCI_MAX_CHAN ||
+    if (ch < 0 || ch >= mci_n_chan(u) || ch >= AGS_MCI_MAX_CHAN ||
         !u->chan_en[ch] || u->slot_stride <= 0)
         return;
+    uint8_t padded[ETH_MIN] = { 0 };
+    if (mci_is_ether(u, ch)) {
+        if (len < ETH_HDR || len > ETH_MAX || !mci_af_match(u, ch, f))
+            return;
+        if (len < ETH_MIN) {            /* a host backend may not pad */
+            memcpy(padded, f, (size_t)len);
+            f = padded;
+            len = ETH_MIN;
+        }
+    }
     struct mci_rxchan *r = &u->rx[ch];
     /* The HDLC header occupies the last two overhead words, so a default
      * slot has room for 1524 bytes, not just its 1520-byte data area. */
@@ -389,27 +449,35 @@ static void mci_rx_deliver(struct ags_mci_unit *u, int ch,
 /* Transmit the reserved window: hand the frame to the channel's backend (or
  * loop it back in loopback mode) and post TX-done through ASR/CONDITIONS.
  * Without a backend nothing completes -- IOS's transmit timer then resets the
- * interface, as on real hardware. The window slot returns to the TX pool. */
-static uint16_t mci_tx_start(struct ags_mci_unit *u, bool tx1, int bytes)
+ * interface, as on real hardware. The window slot returns to the TX pool.
+ * `arg` is the byte count; on Ethernet its top bits are the MCI_TX_* flags. */
+static uint16_t mci_tx_start(struct ags_mci_unit *u, bool tx1, int arg)
 {
+    bool ether = mci_is_ether(u, u->selected);
+    int bytes = ether ? arg & MCI_TX_LEN : arg;
+    /* ODDALIGN: the frame starts in the low byte of the window's first word. */
+    int odd = ether && (arg & MCI_TX_ODDALIGN) ? 1 : 0;
     int *basep = tx1 ? &u->tx1_base : &u->tx0_base;
     int offset = tx1 ? u->tx1_off : u->tx0_off;
     if (*basep < 0 || bytes <= 0 || bytes > AGS_MCI_MAX_FRAME ||
-        offset >= u->slot_stride || bytes > (u->slot_stride - offset) * 2)
+        offset >= u->slot_stride || bytes + odd > (u->slot_stride - offset) * 2)
         return MCI_RSP_ERR_IVO;
     int base = *basep;
     int ch = u->selected;
-    if (ch < 0 || ch >= u->n_serial || ch >= AGS_MCI_MAX_CHAN)
+    if (ch < 0 || ch >= mci_n_chan(u) || ch >= AGS_MCI_MAX_CHAN)
         return MCI_RSP_ERR_UNIT;
     if (!u->chan_en[ch])
         return MCI_RSP_ERR_FNV;
     uint8_t frame[AGS_MCI_MAX_FRAME];
-    for (int i = 0; i < (bytes + 1) / 2; i++) {
-        uint16_t w = u->memd[(base * u->slot_stride + offset + i) &
+    for (int i = 0; i < bytes; i++) {
+        int b = i + odd;
+        uint16_t w = u->memd[(base * u->slot_stride + offset + b / 2) &
                              (AGS_MCI_MEMD_WORDS - 1)];
-        frame[2 * i] = (uint8_t)(w >> 8);
-        if (2 * i + 1 < bytes)
-            frame[2 * i + 1] = (uint8_t)w;
+        frame[i] = (uint8_t)(b & 1 ? w : w >> 8);
+    }
+    if (ether && bytes < ETH_MIN) {
+        memset(frame + bytes, 0, (size_t)(ETH_MIN - bytes));
+        bytes = ETH_MIN;
     }
     *basep = -1;
     if (u->ntfree < AGS_MCI_MAX_TX)
@@ -418,6 +486,8 @@ static uint16_t mci_tx_start(struct ags_mci_unit *u, bool tx1, int bytes)
         mci_rx_deliver(u, ch, frame, bytes);   /* local loopback */
     } else if (net_connected(u->net[ch])) {
         net_send(u->net[ch], frame, (size_t)bytes);
+        if (ether && (arg & MCI_TX_HEARSELF))
+            mci_rx_deliver(u, ch, frame, bytes);
     }
     if (u->chan_lb[ch] || net_connected(u->net[ch])) {
         if (u->tx_done[ch] < 0xFFFF)
@@ -454,10 +524,39 @@ static void mci_run_command(int unit)
         break;
     case MCI_CMD_SELECT:
         u->last_cond_ch = -1;                /* a new selection is a new context */
-        if ((int)arg < u->n_serial) {
+        if ((int)arg < mci_n_chan(u)) {
             u->selected = (int)arg;           /* STATUS/QUEUE etc. act on it */
-            result = MCI_TYPE_SERIAL; have_result = true;
+            result = mci_is_ether(u, (int)arg) ? MCI_TYPE_ETHER : MCI_TYPE_SERIAL;
+            have_result = true;
         } else rsp = MCI_RSP_ERR_UNIT;        /* channel beyond the card */
+        break;
+    /* Ethernet station address (arg = byte number) and address filter; the
+     * filter address advances with every access (the driver's reset clears
+     * the filter with one AF_SELECT). */
+    case MCI_CMD_STATION:
+        if (!mci_is_ether(u, u->selected) || arg >= 6) {
+            rsp = MCI_RSP_ERR_FNV;
+            break;
+        }
+        result = u->mac[u->selected][arg]; have_result = true;
+        break;
+    case MCI_CMD_AF_SELECT:
+    case MCI_CMD_AF_READ:
+    case MCI_CMD_AF_WRITE:
+        if (!mci_is_ether(u, u->selected)) {
+            rsp = MCI_RSP_ERR_FNV;
+            break;
+        }
+        if (cmd == MCI_CMD_AF_SELECT) {
+            u->af_ptr = arg & (AGS_MCI_AF_WORDS - 1);
+            break;
+        }
+        if (cmd == MCI_CMD_AF_READ) {
+            result = u->af[u->selected][u->af_ptr]; have_result = true;
+        } else {
+            u->af[u->selected][u->af_ptr] = arg;
+        }
+        u->af_ptr = (u->af_ptr + 1) & (AGS_MCI_AF_WORDS - 1);
         break;
     case MCI_CMD_CAPABILITY:
         result = u->capability; have_result = true;
@@ -507,8 +606,9 @@ static void mci_run_command(int unit)
     }
     /* RX_SETUP pops the next received frame: argreg = the interface index that
      * received it, (short)-1 when the queue is empty; it also clears the
-     * interrupt request and sets rxstatus/rxlength/rxtype for the frame
-     * rxstatus 0 = good frame, rxtype 0 = unknown frame type, so IOS
+     * interrupt request and sets rxstatus/rxlength/rxtype for the frame.
+     * rxstatus 0 = good frame; on Ethernet its high byte tells which filter
+     * bits matched (broadcast count). rxtype 0 = unknown frame type, so IOS
      * process-switches it. */
     case MCI_CMD_RX_SETUP:
         if (u->rxq_n == 0) {
@@ -521,7 +621,17 @@ static void mci_run_command(int unit)
             u->rx_cur_ch = e.ch;
             u->rx_cur_slot = e.slot;
             u->rx_cur_len = e.len;
-            u->regs[R_RXSTATUS] = u->regs[R_RXSTATUS + 1] = 0;
+            uint16_t match = 0;
+            if (mci_is_ether(u, e.ch)) {
+                const uint16_t *w = &u->memd[e.slot * u->slot_stride +
+                                             u->rx[e.ch].off];
+                const uint8_t dst[6] = {
+                    (uint8_t)(w[0] >> 8), (uint8_t)w[0], (uint8_t)(w[1] >> 8),
+                    (uint8_t)w[1], (uint8_t)(w[2] >> 8), (uint8_t)w[2] };
+                match = mci_af_match(u, e.ch, dst);
+            }
+            u->regs[R_RXSTATUS] = (uint8_t)(match >> 8);
+            u->regs[R_RXSTATUS + 1] = 0;
             u->regs[R_RXLENGTH] = (uint8_t)(e.len >> 8);
             u->regs[R_RXLENGTH + 1] = (uint8_t)e.len;
             u->regs[R_RXTYPE] = u->regs[R_RXTYPE + 1] = 0;
@@ -825,6 +935,8 @@ const io_region *ags_mci_region(int unit, int n_serial)
     struct ags_mci_unit *u = &units[unit];
     u->fitted = true;
     u->n_serial = n_serial;
+    u->n_serial = n_serial;
+    u->n_ether = 0;
     /* CSC-MCI family identification (MCI_HARDWARE=1); the high byte
      * is what the controller's identification compares. Memory sizes are
      * reference values (128 KiB buffer / 4 KiB cache) in words, to be
@@ -840,6 +952,24 @@ const io_region *ags_mci_region(int unit, int n_serial)
          (int)(AGS_MCI_BASE + (uint32_t)unit * AGS_MCI_STRIDE), n_serial,
          n_serial == 1 ? "" : "s");
     return &regions[unit];
+}
+
+void ags_mci_set_ethernet(int unit, int n_ether, const uint8_t mac[6])
+{
+    if (unit < 0 || unit >= AGS_MCI_UNITS || !units[unit].fitted)
+        return;
+    struct ags_mci_unit *u = &units[unit];
+    if (n_ether < 0 || n_ether > AGS_MCI_MAX_CHAN - u->n_serial)
+        return;
+    u->n_ether = n_ether;
+    for (int i = 0; i < n_ether; i++) {
+        uint8_t *m = u->mac[u->n_serial + i];
+        memcpy(m, mac, 6);
+        m[5] = (uint8_t)(mac[5] + i);
+        LOGI("mci", "CSC-MCI unit %d: Ethernet channel %d, address "
+             "%02x:%02x:%02x:%02x:%02x:%02x", unit, u->n_serial + i,
+             m[0], m[1], m[2], m[3], m[4], m[5]);
+    }
 }
 
 void ags_mci_reset(void)
@@ -870,7 +1000,7 @@ void ags_mci_poll(void)
         struct ags_mci_unit *u = &units[unit];
         if (!u->fitted)
             continue;
-        for (int ch = 0; ch < u->n_serial && ch < AGS_MCI_MAX_CHAN; ch++) {
+        for (int ch = 0; ch < mci_n_chan(u) && ch < AGS_MCI_MAX_CHAN; ch++) {
             netdev *n = u->net[ch];
             if (!n || !net_connected(n) || u->chan_lb[ch])
                 continue;                      /* loopback echoes at transmit */
@@ -900,6 +1030,12 @@ void ags_mci_state(state *s)
             mci_ctl_save(&ctl, &units[i]);
             snprintf(tag, sizeof tag, "agsmcic%u", i);
             state_field(s, tag, &ctl, sizeof ctl);
+            if (units[i].n_ether) {   /* serial-only snapshots are unchanged */
+                snprintf(tag, sizeof tag, "agsmcif%u", i);
+                state_field(s, tag, units[i].af, sizeof units[i].af);
+                snprintf(tag, sizeof tag, "agsmcip%u", i);
+                state_field(s, tag, &units[i].af_ptr, sizeof units[i].af_ptr);
+            }
             if (state_loading(s))     /* check pass leaves the unit untouched */
                 mci_ctl_load(&units[i], &ctl);
         }
@@ -909,11 +1045,11 @@ void ags_mci_info(FILE *fp)
 {
     for (int i = 0; i < AGS_MCI_UNITS; i++)
         if (units[i].fitted) {
-            fprintf(fp, "ags-mci: unit %d at %08x, %d serial channels, "
-                    "hw %04x sw %04x\n", i,
+            fprintf(fp, "ags-mci: unit %d at %08x, %d serial and %d "
+                    "Ethernet channels, hw %04x sw %04x\n", i,
                     (int)(AGS_MCI_BASE + (uint32_t)i * AGS_MCI_STRIDE),
-                    units[i].n_serial, units[i].hw_version, units[i].sw_version);
-            for (int c = 0; c < units[i].n_serial && c < AGS_MCI_MAX_CHAN; c++)
+                    units[i].n_serial, units[i].n_ether, units[i].hw_version, units[i].sw_version);
+            for (int c = 0; c < mci_n_chan(&units[i]) && c < AGS_MCI_MAX_CHAN; c++)
                 fprintf(fp, "  channel %d: %s%s\n", c,
                         net_describe(units[i].net[c]),
                         units[i].chan_lb[c] ? " (loopback)" : "");

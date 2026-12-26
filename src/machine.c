@@ -259,7 +259,7 @@ static int init_ags_devices(void)
     /* Fit the declared Multibus cards, in declaration order:
      * nvram@0 is the NVRAM card at 0x020B0000; csc-e@N the CSC-E Ethernet at
      * 0x02102000 + N*0x2000 (the 3COM slots); csc-mci@N the CSC-MCI
-     * synchronous serial controller at 0x0210C000 + N*0x40. An
+     * serial and Ethernet controller at 0x0210C000 + N*0x40. An
      * Ethernet port keeps its declared MAC, else the card default for its
      * slot. */
     for (int i = 0; i < cfg.ags.n_cards; i++) {
@@ -292,16 +292,21 @@ static int init_ags_devices(void)
                 csce_nets[card->slot] = n;
             }
         } else if (!strcmp(card->model, "csc-mci")) {
-            bus_add_io(ags_mci_region(card->slot, ags_card_n_ports(card)));
-            /* The serial backends (--serial csc-mci@N/PORT=...) carry the data
-             * path: one HDLC frame per datagram, the HD64570 contract. */
             int nports = ags_card_n_ports(card);
+            const ags_port *e0 = &card->ports[AGS_MCI_SERIAL_PORTS];
+            uint8_t mac[6] = { 0x02, 0, 0, 0, (uint8_t)(0x10 + card->slot), 0x01 };
+            if (e0->has_mac)
+                memcpy(mac, e0->mac, sizeof mac);
+            bus_add_io(ags_mci_region(card->slot, AGS_MCI_SERIAL_PORTS));
+            ags_mci_set_ethernet(card->slot, nports - AGS_MCI_SERIAL_PORTS, mac);
+            /* One frame per datagram: HDLC on s0/s1 (the HD64570 contract),
+             * Ethernet on e0/e1 (the LANCE contract). */
             for (int p = 0; p < nports; p++) {
                 const ags_port *port = &card->ports[p];
                 if (!port->spec)
                     continue;
                 if (!strncmp(port->spec, "tap:", 4)) {
-                    LOGE("machine", "MCI serial ports carry HDLC frames: use "
+                    LOGE("machine", "MCI ports carry framed data: use "
                          "none or udp:, not tap:");
                     return -1;
                 }
@@ -745,7 +750,8 @@ void machine_shutdown(void)
 void machine_state(state *s)
 {
     /* Identify the machine: platform, AGS variant and the fitted Multibus
-     * card set (CSC-E slots, MCI units, NVRAM card). A snapshot of a
+     * card set (CSC-E slots, MCI units and in bits 8-15
+     * those with Ethernet, NVRAM card). A snapshot of a
      * different configuration must be refused whatever the rest of the state
      * holds. On the 2500 the AGS half is all zero. */
     uint32_t hw[5] = { 0, 0, 0, 0, 0 };
@@ -757,7 +763,8 @@ void machine_state(state *s)
             if (!strcmp(c->model, "csc-e"))
                 hw[2] |= 1u << c->slot;
             else if (!strcmp(c->model, "csc-mci"))
-                hw[3] |= 1u << c->slot;
+                hw[3] |= (ags_card_n_ports(c) > AGS_MCI_SERIAL_PORTS ? 0x101u
+                                                                     : 1u) << c->slot;
             else if (!strcmp(c->model, "nvram"))
                 hw[4] = 1;
         }

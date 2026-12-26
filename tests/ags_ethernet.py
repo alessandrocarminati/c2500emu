@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end Ethernet test for the AGS CSC-E card.
+"""End-to-end Ethernet test for the AGS CSC-E and CSC-MCI cards.
 
 Boots GS 8.0(9) with Ethernet 0 (csc-e@0) on a UDP backend and a preconfigured
 NVRAM (ags_nvram(): Ethernet 0 = 172.16.1.1/24, Serial 0/1 addressed so GS does
@@ -17,7 +17,13 @@ AB00.0003.0000 is counted as input but not as a broadcast; DECnet node 1.3 then
 rewrites the station address to AA00.0400.0304, the new address answers ARP and
 ping, the old one is dropped, and a hello to AB00.0003.0000 arrives.
 
-Usage: ags_ethernet.py EMULATOR AGS_ROM AGS_IOS [--decnet]
+--mci tests port e0 of a CSC-MCI (csc-mci@0) instead of the CSC-E.
+--platform NAME picks the CPU board (default csc2). --warm-up sends one ping
+that does not count: IOS 11.2 drops the first packet to a host whose address it
+still has to ask for by ARP.
+
+Usage: ags_ethernet.py EMULATOR AGS_ROM AGS_IOS [--decnet] [--mci] [--warm-up]
+                       [--platform NAME]
 Exit status 0 when ARP resolves, all four pings answer, the foreign ping does
 not, and (with --decnet) the address change and hello are seen. Only scratch
 NVRAM files are written; no console transcripts saved.
@@ -107,6 +113,10 @@ class Peer:
             sha, spa = f[22:28], f[28:32]
             if op == 2 and spa == ROUTER_IP:      # ARP reply from the router
                 self.router_mac = sha
+            elif op == 1 and f[38:42] == PEER_IP:  # the router asks for us
+                self.send(sha + PEER_MAC + b"\x08\x06" + struct.pack(
+                    "!HHBBH6s4s6s4s", 1, 0x0800, 6, 4, 2, PEER_MAC, PEER_IP,
+                    sha, spa))
         elif etype == 0x0800 and len(f) >= 34:
             ip = f[14:]
             ihl = (ip[0] & 15) * 4
@@ -199,17 +209,36 @@ def eth0_stats(peer, con):
     return int(pin.group(1)), int(bc.group(1))
 
 
-def decnet_steps(peer, con, old_mac, problems):
+def multicast_burst(peer, con):
+    """Packets input gained from ten DECnet multicasts. The CSC-MCI hears its
+    own keepalives (one every 10 s), so a single frame would prove nothing."""
+    before = eth0_stats(peer, con)
+    for _ in range(10):
+        peer.send_decnet_multicast()
+        peer.pump(0.2)              # the channel has only a few RX buffers
+    peer.pump(1)
+    after = eth0_stats(peer, con)
+    return after[0] - before[0] if before and after else None
+
+
+def decnet_steps(peer, con, old_mac, problems, mci):
     """Multicast reception and the DECnet MAC change, run after the
     plain ping. `old_mac` is the address the router answered with before the
     change (02:00:00:00:00:01 for csc-e slot 0)."""
+    # The CSC-MCI drops the group until DECnet programs its address filter.
+    if mci:
+        gained = multicast_burst(peer, con)
+        if gained is None or gained >= 10:
+            problems.append("multicast accepted before DECnet (%s)" % gained)
     # A frame to AB00.0003.0000 (type 0x6003) is counted as input but not as
     # a broadcast: the card's filter accepts the group address.
     s1 = eth0_stats(peer, con)
     peer.send_decnet_multicast()
     peer.pump(1.5)
     s2 = eth0_stats(peer, con)
-    if not s1 or not s2:
+    if mci:
+        pass
+    elif not s1 or not s2:
         problems.append("show interfaces ethernet 0 reported no stats")
     elif s2[0] <= s1[0]:
         problems.append("multicast frame not counted (packets input %d -> %d)"
@@ -259,6 +288,11 @@ def decnet_steps(peer, con, old_mac, problems):
         peer.pump(0.2)
     if not peer.hello_seen:
         problems.append("no DECnet hello to AB00.0003.0000 within 20 s")
+    if mci:
+        gained = multicast_burst(peer, con)
+        if gained is None or gained < 10:
+            problems.append("multicast not received after DECnet (%s of 10)"
+                            % gained)
     print("DECnet: MAC %s, input %s->%s broadcasts %s->%s, hello %s"
           % (peer.router_mac.hex(),
              s1[0] if s1 else "?", s2[0] if s2 else "?",
@@ -268,7 +302,10 @@ def decnet_steps(peer, con, old_mac, problems):
 
 def main():
     emu, ags_rom, ags_img = sys.argv[1:4]
-    decnet = "--decnet" in sys.argv[4:]
+    options = sys.argv[4:]
+    decnet, mci = "--decnet" in options, "--mci" in options
+    platform = (options[options.index("--platform") + 1]
+                if "--platform" in options else "csc2")
     tport = free_port(socket.SOCK_STREAM)
     uemu, upeer = free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_DGRAM)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -277,13 +314,19 @@ def main():
 
     nvram = "/tmp/ags-ethernet-nvram-%d.bin" % os.getpid()
     with open(nvram, "wb") as f:
-        f.write(ags_nvram())
+        # The CSC-MCI has a second Ethernet port; without an address for it GS
+        # 8.0(9) stops at its bootstrap prompt.
+        f.write(ags_nvram(eth_ip="172.16.1.1 255.255.255.0\ninterface Ethernet 1"
+                                 "\n ip address 172.17.1.1") if mci
+                else ags_nvram())
+    wire = "udp:%d:127.0.0.1:%d" % (uemu, upeer)
+    cards = (["--card", "csc-mci@0,e0=" + wire] if mci else
+             ["--card", "csc-mci@0", "--card", "csc-e@0,eth=" + wire])
 
     problems = []
     proc = subprocess.Popen(
-        [emu, "-q", "--platform", "csc2", "-r", ags_rom, "--ags-image", ags_img,
-         "--confreg", "0x2101", "--card", "nvram@0", "--card", "csc-mci@0",
-         "--card", "csc-e@0,eth=udp:%d:127.0.0.1:%d" % (uemu, upeer),
+        [emu, "-q", "--platform", platform, "-r", ags_rom, "--ags-image", ags_img,
+         "--confreg", "0x2101", "--card", "nvram@0", *cards,
          "--nvram", nvram, "--telnet", str(tport), "--telnet-wait"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL)
@@ -305,6 +348,9 @@ def main():
                 problems.append("foreign MAC collides with the router's MAC")
             else:
                 old_mac = peer.router_mac
+                if "--warm-up" in options:
+                    peer.ping(peer.router_mac, 56, 0xF0)
+                    peer.echo_replies = 0
                 for i in range(3):
                     if not peer.ping(peer.router_mac, 56, 0x100 + i):
                         problems.append("56-byte ping %d got no answer" % (i + 1))
@@ -321,7 +367,7 @@ def main():
                       % (peer.router_mac.hex() if peer.router_mac else "none",
                          peer.echo_replies, peer.echo_replies != before), flush=True)
                 if decnet and not problems:
-                    decnet_steps(peer, con, old_mac, problems)
+                    decnet_steps(peer, con, old_mac, problems, mci)
         ok = not problems
     finally:
         proc.terminate()
@@ -334,7 +380,8 @@ def main():
     if problems:
         print("FAIL: " + "; ".join(problems))
         return 1
-    print("PASS: AGS CSC-E ARP, 56/1400-byte ping answered, foreign MAC dropped")
+    print("PASS: AGS %s ARP, 56/1400-byte ping answered, foreign MAC dropped"
+          % ("CSC-MCI" if mci else "CSC-E"))
     return 0
 
 
