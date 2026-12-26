@@ -281,6 +281,14 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
             return 0;
         }
         uint32_t off = addr - r->base;
+        /* A misaligned access (Musashi reads a bitfield as a long) is split
+         * into bytes; those past the end of the region read as zero. */
+        if (size > 1 && (addr & 1)) {
+            uint32_t v = 0;
+            for (int i = 0; i < size; i++)
+                v = v << 8 | (off + (uint32_t)i < r->size ? io_read8(r, off + (uint32_t)i) : 0);
+            return v;
+        }
         switch (size) {
         case 1: return io_read8(r, off);
         case 2: return io_read16(r, off);

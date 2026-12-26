@@ -351,6 +351,39 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
     fi
 fi
 
+# AGS board version through a bitfield read: the AGS ROM reads the board
+# version with bfextu on byte 0x02110103 -- the version:2 bitfield of the
+# board status register -- and Musashi issues that as a 32-bit read at an
+# odd address.
+# bus_read splits such a read into bytes; bytes past the end of the region
+# read as zero. The image below does exactly that read, stores d0 at 0x100
+# and loops; its reset vectors are SSP 0x1000 and PC 0x01000008. csc2, csc3
+# and csc4 must report version 0, 1 and 2. No firmware is needed, so this
+# runs even under QUICK.
+BF_IMAGE="$TMPDIR_T/ags-bitfield.bin"
+{
+    printf '\000\000\020\000\001\000\000\010\351\371\001\102\002\021\001\003\043\300\000\000\001\000\140\376'
+    head -c 4072 /dev/zero
+} > "$BF_IMAGE"
+bf_fail=0
+for spec in csc2:00000000 csc3:00000001 csc4:00000002; do
+    board=${spec%%:*} want=${spec#*:}
+    out=$($EMU --platform "$board" -r "$BF_IMAGE" --rom-scrambled no \
+        --max-cycles 100000 --dump 0x100:4 </dev/null 2>&1)
+    got=$(printf '%s\n' "$out" | sed -n 's/^00000100  \([0-9a-f]\{8\}\).*/\1/p')
+    if [ "$got" != "$want" ]; then
+        echo "  ags-status-bitfield: $board read ${got:-<nothing>}, want $want"
+        bf_fail=1
+    fi
+done
+if [ $bf_fail -eq 0 ]; then
+    echo "PASS ags-status-bitfield"
+    pass=$((pass + 1))
+else
+    echo "FAIL ags-status-bitfield (see above)"
+    fail=$((fail + 1))
+fi
+
 # Mixed serial controllers: real C2501 HD64570 <-> CSC/2 CSC-MCI HDLC/IP.
 # Use the current image layout, not only the legacy aliases used below.
 if [ -z "$QUICK" ]; then
