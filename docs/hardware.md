@@ -48,7 +48,7 @@ other mismatched widths fell through to empty memory.
 
 | Base | Size | Device | Widths |
 |---|---|---|---|
-| `02110000` | `0x0C` | System control registers | 16-bit (byte reads quirky, byte writes ignored) |
+| `02110000` | `0x0C` | System control registers | 16-bit (byte writes ignored) |
 | `02110040` | `0x21` | X24C44 "cookie" serial NOVRAM | 8-bit, control at `02110060` |
 | `02120040` | `0x40` | System timer / watchdog | 8-bit control, 16-bit counters |
 | `02120100` | `0x10` | SCN2681 DUART (console + aux) | 8-bit |
@@ -117,9 +117,11 @@ the previous one. The C port tracks each level separately.
 | 8 | reg4 | Unknown. |
 | A | reg5 | `0x6F48` after reset. |
 
-A byte read at an even offset returns the **low** byte, at an odd offset the
-high byte. That is backwards for a 68k bus. It is kept from the original
-until it is checked.
+A byte read at an even offset returns the high byte, at an odd offset the low
+byte, as on any 68k bus. *(observed: the boot ROM's IOS sets the flash Vpp bit,
+`0x80` of reg1, and tests it with a byte read at offset 3; the original had the
+bytes swapped, so IOS reported the flash as `Device not programmable`)* Only a
+word read clears the high byte of reg0.
 
 Boot ROM self-test (observed): the ROM does `ori.w #4,0x02110000` with bit
 `0x08` already set. It expects a bus error, then reads reg0 and compares it

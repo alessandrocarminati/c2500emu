@@ -18,9 +18,10 @@
  *  off A  reg5  Cancun ASIC register: 0x6F48 after
  *               reset, flash SIMM bits 12:9 from the flash model
  *
- * Byte reads return the LOW byte for even offsets and the HIGH byte for odd
- * ones. This is the opposite of 68k byte order and is kept from the original
- * (unverified). Byte writes are ignored, as in the original.
+ * Byte reads use 68k order: the high byte at the even offset, the low byte at
+ * the odd one (observed: the 2500 boot ROM's IOS sets the flash Vpp bit, 0x80
+ * of reg1, and tests it with a byte read at off 3). Only a word read clears
+ * reg0's high byte. Byte writes are ignored, as in the original.
  */
 #include "sysctl.h"
 #include "flash.h"
@@ -47,11 +48,20 @@ static void update_status(void)
     bus_set_ram_limit(window[(regs[1] >> 4) & 3]);
 }
 
+/* reg3: interface interrupt status (see lance_irq_bit) */
+static uint16_t interface_status(void)
+{
+    return (uint16_t)((interfaces_int & ~0x043f) | lance_irq_status() |
+                      hd64570_irq_status() | tms380_irq_status() |
+                      mc68302_irq_status());
+}
+
 static uint8_t sysctl_read8(void *o, uint32_t off)
 {
     (void)o;
-    uint16_t w = regs[(off >> 1) % 6];
-    return (off & 1) ? (uint8_t)(w >> 8) : (uint8_t)w;
+    unsigned idx = (off >> 1) % 6;
+    uint16_t w = idx == 3 ? interface_status() : regs[idx];
+    return (off & 1) ? (uint8_t)w : (uint8_t)(w >> 8);
 }
 
 static void sysctl_write8(void *o, uint32_t off, uint8_t v)
@@ -67,10 +77,8 @@ static uint16_t sysctl_read16(void *o, uint32_t off)
     uint16_t v = regs[idx];
     if (idx == 0)
         regs[0] &= 0x00ff;
-    if (idx == 3)   /* interface interrupt status (see lance_irq_bit) */
-        v = (uint16_t)((interfaces_int & ~0x043f) | lance_irq_status() |
-                       hd64570_irq_status() | tms380_irq_status() |
-                       mc68302_irq_status());
+    if (idx == 3)
+        v = interface_status();
     return v;
 }
 
