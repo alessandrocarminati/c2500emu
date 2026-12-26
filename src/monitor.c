@@ -267,10 +267,12 @@ static void report_stop(enum stop_reason why)
 /* ---- running ---------------------------------------------------------------- */
 
 /* STOP_UNTIL is deliberately not terminal: the console watch is one-shot
- * (consumed when it matches), so the monitor can keep running after it. */
+ * (consumed when it matches), so the monitor can keep running after it.
+ * STOP_HALTED is terminal: the CPU is dead (a double bus fault), so there is
+ * nothing left to inspect -- exit with the halt status (3). */
 static bool terminal(enum stop_reason why)
 {
-    return why == STOP_QUIT || why == STOP_MAX_CYCLES;
+    return why == STOP_QUIT || why == STOP_MAX_CYCLES || why == STOP_HALTED;
 }
 
 static enum stop_reason do_continue(void)

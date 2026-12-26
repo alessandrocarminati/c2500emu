@@ -316,6 +316,21 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+    # A bus error while musashi writes the exception frame is a double
+    # bus fault. The CPU must halt (exit 3, "CPU halted (double bus fault)"),
+    # not recurse into a SIGSEGV. Ordinary bus-error delivery is unchanged
+    # (ags-parity above still passes).
+    out=$(printf 'poke 0x2200 0x1010 w\npoke 0x008 0x00002300 l\nset a0 0x02001000\nset a7 0x02002000\nset pc 0x2200\nc\nq\n' |
+        $EMU --platform ags -d -r "$AGS_ROM" --max-cycles 100000 2>&1)
+    rc=$?
+    if [ $rc -eq 3 ] && printf '%s\n' "$out" | grep -q "CPU halted (double bus fault)"; then
+        echo "PASS ags-berr-nested"
+        pass=$((pass + 1))
+    else
+        echo "FAIL ags-berr-nested (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
     # On the AGS the idle search waits for the PROM1 system image when
     # the confreg boot field is 1 or above, and treats the ROM monitor as the
     # final system when the boot field is 0 (no --confreg means confreg

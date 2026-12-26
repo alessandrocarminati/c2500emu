@@ -24,6 +24,10 @@ static unsigned int cpu_type = M68K_CPU_TYPE_68EC030;
 #define MAX_BP   64
 
 static bool     in_execute;
+/* True while raise_bus_error is delivering a bus error (musashi is building
+ * the exception frame). A fault re-entering raise_bus_error then is a nested
+ * bus error -- a double bus fault -- and halts the CPU instead of recursing. */
+static bool     berr_in_flight;
 static bool     dev_fault_pending;
 static uint32_t dev_fault_addr;
 static uint64_t n_insn, n_berr;
@@ -89,6 +93,19 @@ static void raise_bus_error(uint32_t addr, int size, bool write, bool fetch, boo
     if (!in_execute)
         return;
 
+    /* A fault re-entering raise_bus_error while a bus error is still being
+     * delivered (musashi is writing the exception frame) is a double bus
+     * fault. Musashi's own guard halts it with a read of 0x00ffff01, but that
+     * read faults too and re-enters here -- unbounded recursion, stack
+     * overflow, SIGSEGV. Halt the CPU instead (exit 3). */
+    if (berr_in_flight) {
+        LOGW("cpu", "bus error at %08x while delivering a bus error: "
+             "double bus fault, halting", addr);
+        m68k_pulse_halt();
+        m68k_stop_before_next();
+        return;
+    }
+
     uint32_t ppc = m68k_get_reg(NULL, M68K_REG_PPC);
     bool super = (m68k_get_reg(NULL, M68K_REG_SR) & 0x2000) != 0;
     char tmp[128];
@@ -103,6 +120,7 @@ static void raise_bus_error(uint32_t addr, int size, bool write, bool fetch, boo
 
     LOGD("cpu", "bus error: %s%d %08x at pc %08x (%s)", write ? "write" : "read",
          size * 8, addr, ppc, tmp);
+    berr_in_flight = true;
     m68k_set_bus_fault(addr, ssw, ppc + len);
     m68k_pulse_bus_error();   /* longjmps back into m68k_execute */
 }
@@ -262,6 +280,11 @@ unsigned int m68k_read_disassembler_32(unsigned int a)
 
 void c2500_instr_hook(unsigned int pc)
 {
+    /* Normal execution resumed: the bus error being delivered (if any) has
+     * its exception frame written and its handler running. Clear the flag
+     * here, before the breakpoint branch below returns early, so the next
+     * fault is delivered as an ordinary bus error, not treated as nested. */
+    berr_in_flight = false;
     if (n_bp && bp_enabled) {
         if (bp_skip_once) {
             bp_skip_once = false;
@@ -343,6 +366,7 @@ void cpu_reset(void)
 {
     in_execute = false;
     dev_fault_pending = false;
+    berr_in_flight = false;
     cacr = 0;
     icache_flush();
     /* musashi reads the reset vectors from address 0/4 through the bus. On
