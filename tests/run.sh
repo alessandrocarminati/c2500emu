@@ -932,6 +932,20 @@ if command -v python3 >/dev/null && [ -x ./udpswitch ]; then
     fi
 fi
 
+# mibgen: generated MIB files against the reference files and a real image
+MIB_SYS=software/src/IOS-11.2-8/sys
+MIB_IMG=software/2500/os/c2500-i-l.112-8.bin
+if ! command -v python3 >/dev/null || [ ! -d "$MIB_SYS" ] || [ ! -f "$MIB_IMG" ]; then
+    echo "SKIP mibgen (missing python3, IOS source or image)"
+    skip=$((skip + 1))
+elif python3 -I tests/mibgen_test.py "$MIB_SYS" "$MIB_IMG" >/dev/null 2>&1; then
+    echo "PASS mibgen"
+    pass=$((pass + 1))
+else
+    echo "FAIL mibgen (run tests/mibgen_test.py by hand for details)"
+    fail=$((fail + 1))
+fi
+
 # Cable hot-plug from the monitor (Ctrl-] d, link serial0 ...)
 if [ -z "$QUICK" ]; then
     if ! command -v python3 >/dev/null; then
