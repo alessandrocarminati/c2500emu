@@ -396,30 +396,31 @@ fi
 # and musashi's reset vector fetch reads address 0/4 from that RAM. The
 # fetch must bypass the parity model (the real machine fetches vectors from
 # the boot EPROM), or the stale odd bits latch PERR lanes and the next boot
-# fails the reset check (error 3). Break at the monitor's restart() call
-# (01007a42, reached after both parity tests and both "No system proms
-# present" messages of a boot cycle), reload 8254 counter 0 (watchdog, 4
-# ticks) so the reset fires as the ROM restarts itself, and require the
-# next boot to pass the parity tests too. The message prints twice per boot
-# (the EXC_RESET case and the failed bootfile attempt), so two full boot
-# cycles after the reset show four messages and two stops at the call site,
-# plus exactly one watchdog-expiry warning (the reset -- the ROM's own
-# restarts do not expire the timer). Without the bypass the next boot dies
-# at error 3 and only the first boot's two messages appear.
+# fails the reset check (error 3). The --until console watch stops the first
+# time the ROM prints "No system proms present" -- after both parity tests
+# of the first boot -- and is one-shot, so the monitor can resume past it;
+# reload 8254 counter 0 (watchdog, 4 ticks) there so the reset fires as the
+# ROM restarts itself. The message prints twice per boot (the EXC_RESET case
+# and the failed bootfile attempt), so one full boot cycle after the reset
+# shows two messages after the watchdog-expiry warning (the reset -- the
+# ROM's own restarts do not expire the timer, so exactly one warning). The
+# stop is the console watch, not a ROM address, so the test survives a ROM
+# rebuild. The budget covers two boot scans (~750M each, as c4000-boot);
+# the second message of a boot lands below 1.4B, leaving margin at 1.5B.
+# Without the bypass the next boot dies at error 3 and no message follows
+# the reset. Exit 2 = the cycle limit, the designed stop.
 if [ -e "$C4000_ROM" ]; then
-    out=$(printf 'b 01007a42\nc\npoke 02120000 04 b\npoke 02120000 00 b\nc\nq\n' |
+    out=$(printf 'c\npoke 02120000 04 b\npoke 02120000 00 b\nc\n' |
         $EMU --platform c4000 --watchdog -d -r "$C4000_ROM" \
-            --max-cycles 1400000000 2>&1)
+            --until "No system proms present" --max-cycles 1500000000 2>&1)
     rc=$?
-    n_proms=$(printf '%s\n' "$out" | grep -c "No system proms present")
     n_wd=$(printf '%s\n' "$out" | grep -c "watchdog expired")
-    n_bp=$(printf '%s\n' "$out" | grep -c "breakpoint at 01007a42")
-    if [ $rc -eq 0 ] && [ "$n_proms" -eq 4 ] && [ "$n_wd" -eq 1 ] &&
-       [ "$n_bp" -eq 2 ]; then
+    n_after=$(printf '%s\n' "$out" | sed -n '/watchdog expired/,$p' | grep -c "No system proms present")
+    if [ $rc -eq 2 ] && [ "$n_wd" -eq 1 ] && [ "$n_after" -ge 2 ]; then
         echo "PASS c4000-warm-reset"
         pass=$((pass + 1))
     else
-        echo "FAIL c4000-warm-reset (exit $rc, proms msgs $n_proms, watchdog $n_wd, bp hits $n_bp); last output:"
+        echo "FAIL c4000-warm-reset (exit $rc, watchdog $n_wd, msgs after reset $n_after); last output:"
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi

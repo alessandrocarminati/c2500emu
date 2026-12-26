@@ -716,8 +716,10 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
             break;
         }
     }
-    if (console_watch_matched())
+    if (console_watch_matched()) {
+        console_watch_consume();   /* one-shot: let a resumed run continue */
         return STOP_UNTIL;
+    }
     if (cfg.max_cycles && total_cycles >= cfg.max_cycles)
         return STOP_MAX_CYCLES;
     return RUNNING;

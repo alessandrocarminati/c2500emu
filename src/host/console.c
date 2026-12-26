@@ -146,6 +146,19 @@ void console_set_watch(const char *s)
 }
 
 bool console_watch_matched(void) { return watch_hit; }
+
+/* One-shot: disarm the watch after it matched so the machine can be resumed
+ * without stopping on the same string again. Frees the watch (console_shutdown
+ * tolerates the NULL). */
+void console_watch_consume(void)
+{
+    free(watch);
+    watch = NULL;
+    watch_len = 0;
+    watch_pos = 0;
+    watch_hit = false;
+}
+
 bool console_is_raw(void) { return raw; }
 
 /* ---- stdio backend ------------------------------------------------------- */

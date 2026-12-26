@@ -39,8 +39,11 @@ int  console_getc(void);          /* next buffered input byte, -1 if none */
 enum console_event console_poll(void);   /* read host input, no blocking */
 
 /* Stop condition for scripted runs: becomes true once the guest output
- * contains the given string. */
+ * contains the given string. The watch is one-shot: console_watch_matched()
+ * reports a match until console_watch_consume() disarms it, so a resumed run
+ * (the debug monitor's continue) does not stop again on the same string. */
 void console_set_watch(const char *s);
 bool console_watch_matched(void);
+void console_watch_consume(void);
 
 #endif
