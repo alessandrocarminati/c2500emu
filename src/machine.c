@@ -361,6 +361,10 @@ static int init_c2500_devices(void)
         /* --lines: serve the sixteen lines as raw TCP streams. */
         if (cfg.lines && lines_open(cfg.lines) != 0)
             return -1;
+        /* --line: outgoing connections, with or without --lines. */
+        for (int i = 0; i < cfg.n_line; i++)
+            if (lines_connect(cfg.line[i]) != 0)
+                return -1;
     } else {
         static const io_region lss = { .name = "lss", .base = 0x02134000, .size = 0x100,
                                        .absent = true };

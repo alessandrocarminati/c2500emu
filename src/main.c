@@ -113,6 +113,11 @@ static void usage(FILE *fp)
 "                          telnet negotiation; the client raises DSR and CTS,\n"
 "                          and the router drops it when it drops DTR (modem\n"
 "                          inout lines)\n"
+"      --line N=HOST:PORT    2511 only (--board 2511): connect line N to\n"
+"                          HOST:PORT -- for example the --telnet console of\n"
+"                          another emulator; it retries every 2 s and drops\n"
+"                          telnet negotiation. Repeatable, up to 16. The line\n"
+"                          needs \"transport input all\" and \"no exec\"\n"
 "\n"
 "AGS cards (Multibus cage; --platform ags/csc2..csc4 only):\n"
 "      --card MODEL[@SLOT][,KEY=VALUE]...  fit a Multibus card and configure it\n"
@@ -221,7 +226,7 @@ int main(int argc, char **argv)
            OPT_TOKEN0, OPT_TOKEN1, OPT_BRI0,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
            OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
-           OPT_AUX, OPT_ENV_TCP, OPT_NIM, OPT_C3000, OPT_LINES };
+           OPT_AUX, OPT_ENV_TCP, OPT_NIM, OPT_C3000, OPT_LINES, OPT_LINE };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
@@ -269,6 +274,7 @@ int main(int argc, char **argv)
         { "board",         required_argument, 0, OPT_BOARD },
         { "c3000",         no_argument,       0, OPT_C3000 },
         { "lines",         required_argument, 0, OPT_LINES },
+        { "line",          required_argument, 0, OPT_LINE },
         { "confreg",       required_argument, 0, OPT_CONFREG },
         { "mac",           required_argument, 0, OPT_MAC },
         { "serial-number", required_argument, 0, OPT_SERIAL_NUMBER },
@@ -517,6 +523,13 @@ int main(int argc, char **argv)
         case OPT_SAVE_COOKIE: cfg.save_cookie = optarg; break;
         case OPT_C3000:       cfg.c3000 = true; break;
         case OPT_LINES:       cfg.lines = optarg; break;
+        case OPT_LINE:
+            if (cfg.n_line >= 16) {
+                fprintf(stderr, "--line: at most 16, one per line\n");
+                return 1;
+            }
+            cfg.line[cfg.n_line++] = optarg;
+            break;
         case OPT_CONFREG: {
             char *end;
             unsigned long v = strtoul(optarg, &end, 16);   /* hex, like IOS */
@@ -537,11 +550,11 @@ int main(int argc, char **argv)
         default:  usage(stderr); return 1;
         }
     }
-    /* --lines serves the 2511's async lines: board 2511 only, on
-     * every platform. */
-    if (cfg.lines && cfg.board != 2511) {
-        fprintf(stderr, "--lines: only with --board 2511, whose sixteen async "
-                "lines it serves\n");
+    /* --lines/--line serve and wire the 2511's async lines:
+     * board 2511 only, on every platform. */
+    if ((cfg.lines || cfg.n_line) && cfg.board != 2511) {
+        fprintf(stderr, "--lines/--line: only with --board 2511, whose "
+                "sixteen async lines they serve\n");
         return 1;
     }
     /* Card options are platform-specific: the 2500's ports are fixed,

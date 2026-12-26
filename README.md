@@ -168,6 +168,12 @@ snapshot keeps its own uptime.
                                     client raises DSR and CTS, and the router
                                     drops it when it drops DTR (modem inout
                                     lines)
+    --line 4=127.0.0.1:3004    the 2511's line 4 connected to HOST:PORT (for
+                                    example the --telnet console of another
+                                    emulator); it retries every 2 s and drops
+                                    telnet negotiation. Repeatable, up to 16,
+                                    with or without --lines. The line needs
+                                    "transport input all" and "no exec"
 
 Without `--eth0` the port has no cable. Cables can also be plugged,
 swapped or pulled while the router runs: `Ctrl-] d`, then for example
