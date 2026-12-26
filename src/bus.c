@@ -201,7 +201,7 @@ static enum region_kind ags_classify(uint32_t a)
 }
 
 /* Cisco 4000 map: RAM below the window,
- * EPROM 0x01000000-0x01FFFFFF, NVRAM 0x02000000 (32 KB X28C256), on-board I/O
+ * EPROM 0x01000000-0x01FFFFFF, NVRAM 0x02000000 (128 KB), on-board I/O
  * 0x02110000-0x0213FFFF (control/status, 8254 + TCONTROL, DUART console), and
  * the shared-memory window 0x06000000-0x06FFFFFF (1 MB, dev/c4000_sysctl.c).
  * Expansion RAM at 0x05000000 is fitted as a second 16 MB bank with --ram 32
@@ -215,7 +215,7 @@ static enum region_kind c4000_classify(uint32_t a)
 {
     if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
     if (a < 0x02000000u) return R_ROM;
-    if (a < 0x02008000u) return R_IO;              /* NVRAM */
+    if (a < 0x02020000u) return R_IO;              /* NVRAM: 128 KB */
     if (a < 0x02110000u) return R_FAULT;
     if (a < 0x02140000u) return R_IO;              /* on-board I/O */
     if (a < 0x03000000u) return R_FAULT;

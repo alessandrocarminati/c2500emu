@@ -534,7 +534,12 @@ fi
 # dialog itself needs the no-config bit 0x40, which the 0x2102 normal-boot
 # path -- the one that crashed -- does not set; the 11.2 test above uses 0x0141
 # to reach it.) The image needs -m 32 and its self-decompression alone exceeds
-# 2B cycles, hence the large budget. SKIP without ROM or image.
+# 2B cycles, hence the large budget. The boot banner must also report the
+# 4000's 128 KB configuration NVRAM ("128K bytes of non-volatile configuration
+# memory."): the 4000 sizes the region by bus error, so a 32 KB part is
+# mis-reported as "33K" and IOS faults writing the configuration past 0x8000.
+# The sizing line is printed before "Press RETURN", so this costs no extra
+# cycles. SKIP without ROM or image.
 C4000_IMG121=software/4000/c4000-js56i-mz.121-9.bin
 if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG121" ]; then
     NVF="$TMPDIR_T/c4000-ios-121-nvram.bin"
@@ -543,7 +548,8 @@ if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG121" ]; then
         --confreg 0x2102 -m 32 -n "$NVF" --max-cycles 16000000000 \
         --until "Press RETURN to get started!" </dev/null 2>&1)
     rc=$?
-    if [ $rc -eq 0 ]; then
+    if [ $rc -eq 0 ] && printf '%s' "$out" |
+       grep -q "128K bytes of non-volatile configuration memory"; then
         echo "PASS c4000-ios-121-boot"
         pass=$((pass + 1))
     else
@@ -553,6 +559,45 @@ if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG121" ]; then
     fi
 else
     echo "SKIP c4000-ios-121-boot (missing $C4000_ROM or $C4000_IMG121)"
+    skip=$((skip + 1))
+fi
+
+# Cisco 4000 NVRAM 128 KB (bus path): the configuration chip is 128 KB,
+# 0x02000000-0x0201FFFF (c4000-ios-121-boot asserts the size IOS reports).
+# IOS's own "write memory" cannot be scripted here: both the 11.2 and 12.1
+# images stall just before the interactive prompt in the emulator (a
+# pre-existing boot limitation -- no test in this suite gets IOS past the
+# banner), unrelated to the NVRAM. So the bus path is exercised directly:
+# the monitor's poke goes through bus_write, and a byte at the offset a 32 KB
+# part faulted on (0x83fe, where 12.1's write memory crashed) plus the chip's
+# last byte must write, read back and -- the -n file is the chip -- survive a
+# restart. A short (old 32 KB) file loads with the rest erased; nvram_open
+# warns and pads the file to 128 KB. SKIP without the ROM.
+if [ -e "$C4000_ROM" ]; then
+    NVF="$TMPDIR_T/c4000-nvram128.bin"
+    rm -f "$NVF"
+    out=$(printf 'poke 0x020083fe 0x5a b\npoke 0x0201ffff 0xa5 b\nx 0x020083fe 1\nx 0x0201ffff 1\nq\n' |
+        $EMU --platform c4000 -q -d -r "$C4000_ROM" -n "$NVF" 2>&1)
+    nv128_ok=1
+    printf '%s\n' "$out" | grep -q "bus error" && nv128_ok=0
+    printf '%s\n' "$out" | grep -q "020083fe  5a" || nv128_ok=0
+    printf '%s\n' "$out" | grep -q "0201ffff  a5" || nv128_ok=0
+    [ "$(wc -c < "$NVF")" -eq 131072 ] || nv128_ok=0
+    # restart: reload the file; the bytes must still be there
+    out=$(printf 'x 0x020083fe 1\nx 0x0201ffff 1\nq\n' |
+        $EMU --platform c4000 -q -d -r "$C4000_ROM" -n "$NVF" 2>&1)
+    printf '%s\n' "$out" | grep -q "020083fe  5a" || nv128_ok=0
+    printf '%s\n' "$out" | grep -q "0201ffff  a5" || nv128_ok=0
+    if [ $nv128_ok -eq 1 ]; then
+        echo "PASS c4000-nvram-128k"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-nvram-128k; last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -10 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-nvram-128k (missing $C4000_ROM)"
     skip=$((skip + 1))
 fi
 
