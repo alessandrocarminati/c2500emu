@@ -12,6 +12,7 @@
 #include "cpu/musashi/m68k.h"
 #include "dev/ags_mci.h"
 #include "dev/ags_sysctl.h"
+#include "dev/c4000_sysctl.h"
 #include "dev/flash.h"
 #include "host/console.h"
 #include "intc.h"
@@ -70,6 +71,13 @@ bool ags_sysctl_evenpar(void) { unexpected_handler(__func__); }
 void ags_sysctl_parity_error(uint32_t lane_mask)
 {
     (void)lane_mask;
+    unexpected_handler(__func__);
+}
+
+bool c4000_sysctl_evenpar(void) { unexpected_handler(__func__); }
+bool c4000_sysctl_parity_error(uint32_t lanes)
+{
+    (void)lanes;
     unexpected_handler(__func__);
 }
 

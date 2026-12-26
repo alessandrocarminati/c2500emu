@@ -70,16 +70,46 @@ static bool test_readback(void)
     write32(ctl, 0, 0xf098u);
     REQUIRE(read32(ctl, 0) == 0xf098u);
     REQUIRE((read32(ctl, 0) & CTL_E3_MASK) != 0);   /* the written bits stick */
-    /* every bit round-trips, and the two registers are independent */
+    /* every writable bit round-trips -- except the read-only PERR lanes
+     * (bits 31:28), which ignore the write -- and the two registers are
+     * independent */
     write32(ctl, 0, 0xdeadbeefu);
     write32(st, 0, 0x12345678u);
-    REQUIRE(read32(ctl, 0) == 0xdeadbeefu);
+    REQUIRE(read32(ctl, 0) == 0x0eadbeefu);
     REQUIRE(read32(st, 0) == 0x12345678u);
     write32(ctl, 0, 0x00000000u);
     REQUIRE(read32(st, 0) == 0x12345678u);         /* status untouched */
     c4000_sysctl_reset();
     REQUIRE(read32(ctl, 0) == 0);
     REQUIRE(read32(st, 0) == 0);
+    return true;
+}
+
+/* The PERR lanes latch, writes cannot change them, ENABLE_BERR decides
+ * the fault, and a 0-to-1 PARITY_CLEAR change clears the lanes (the ROM's
+ * clear sequence: write 0, then 1). */
+static bool test_parity_ctl(void)
+{
+    const io_region *ctl = c4000_ctl_region();
+    c4000_sysctl_reset();
+    /* bits 31:28 are read-only: a write cannot set them */
+    write32(ctl, 0, 0xf0000008u);
+    REQUIRE(read32(ctl, 0) == 0x00000008u);
+    /* a parity error latches the lanes; without ENABLE_BERR it does not
+     * fault (the data is returned instead) */
+    REQUIRE(c4000_sysctl_parity_error(0x5u) == false);  /* lanes 0 and 2 */
+    REQUIRE(read32(ctl, 0) == 0xa0000008u);             /* bit 31 + bit 29 */
+    /* the latched lanes survive writes */
+    write32(ctl, 0, 0x00000000u);
+    REQUIRE(read32(ctl, 0) == 0xa0000000u);
+    /* a 0-to-1 change of PARITY_CLEAR clears them */
+    write32(ctl, 0, 0x00000080u);
+    REQUIRE(read32(ctl, 0) == 0x00000080u);
+    /* with ENABLE_BERR set, the fault decision is true */
+    write32(ctl, 0, 0x00000020u);
+    REQUIRE(c4000_sysctl_parity_error(0x1u) == true);
+    REQUIRE(read32(ctl, 0) == 0x80000020u);
+    c4000_sysctl_reset();
     return true;
 }
 
@@ -111,6 +141,7 @@ int main(void)
     const struct { const char *name; bool (*run)(void); } tests[] = {
         { "reset-zero", test_reset_zero },
         { "readback", test_readback },
+        { "parity-ctl", test_parity_ctl },
         { "shmem-wrap", test_shmem_wrap },
     };
     unsigned passed = 0, failed = 0;

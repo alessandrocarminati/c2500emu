@@ -13,4 +13,9 @@ const io_region *c4000_status_region(void);   /* 0x02110100, 32-bit RW */
 const io_region *c4000_shmem_region(void);    /* 0x06000000, 1 MB window */
 void c4000_sysctl_info(FILE *fp);
 
+/* Main-memory parity: the bus calls these on RAM accesses. The
+ * PARITY_GEN bit is inverted against the AGS one: 0 selects even parity. */
+bool c4000_sysctl_evenpar(void);
+bool c4000_sysctl_parity_error(uint32_t lanes);  /* latch lanes; fault? */
+
 #endif

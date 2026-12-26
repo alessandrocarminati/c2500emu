@@ -14,9 +14,15 @@
  * to the control register and reads the low halfword back (error 4),
  * so writes must stick and read back exactly.
  *
- * No parity logic yet: the PARITY bits are plain writable state, so
- * the main-memory parity test finds no PERR lanes and fails -- the
- * stopping point ("failed main memory parity test").
+ * Main-memory parity: CONTROL bits 31:28 (PERR, the failing byte
+ * lanes) are read-only to the CPU -- error events set them, the ROM's
+ * read-modify-writes preserve them -- and a 0-to-1 change of PARITY_CLEAR
+ * clears them (the ROM's clear sequence writes 0 then 1). The
+ * bus RAM path drives the lanes through c4000_sysctl_parity_error(); the
+ * PARITY_GEN bit selects the generation/check parity (0 = even -- the
+ * opposite of the AGS bit). Shared-memory parity and its level-6 interrupt
+ * come later, so the monitor now passes its main-memory test and stops at
+ * "failed shared memory parity test".
  *
  * Shared-memory window (0x06000000): a 1 MB buffer over the
  * whole 0x06000000-0x06FFFFFF range. The monitor sizes it by writing
@@ -31,6 +37,13 @@
 #include "../common.h"
 #include "../machine.h"
 #include "../state.h"
+
+/* CONTROL register bits. The PERR lanes are
+ * hardware status: read-only to the CPU, set only by parity errors. */
+#define C4000_CTL_PERR_MASK     0xf0000000u  /* PARITY0-3: byte lanes 0-3 */
+#define C4000_CTL_PARITY_CLEAR  0x00000080u  /* clear parity err, 0-to-1 */
+#define C4000_CTL_ENABLE_BERR   0x00000020u  /* enable bus err, active hi */
+#define C4000_CTL_PARITY_GEN    0x00000008u  /* 0: even par, 1: odd par */
 
 static struct {
     uint32_t control;   /* control register, 0x02110000 */
@@ -49,10 +62,17 @@ static uint16_t ctl_read16(void *o, uint32_t off)
 static void ctl_write16(void *o, uint32_t off, uint16_t v)
 {
     (void)o;
+    uint32_t old = s.control;
     if (off == 0)
-        s.control = (s.control & 0xffffu) | ((uint32_t)v << 16);
+        /* bits 31:28 are the PERR lanes: read-only, the write keeps them */
+        s.control = (s.control & 0xf000ffffu) | ((uint32_t)(v & 0x0fff) << 16);
     else
         s.control = (s.control & 0xffff0000u) | v;
+    /* A 0-to-1 change of PARITY_CLEAR clears the latched lanes: the ROM's
+     * clear sequence writes the register with the bit clear, then with it set. */
+    if ((old & C4000_CTL_PARITY_CLEAR) == 0 &&
+        (s.control & C4000_CTL_PARITY_CLEAR) != 0)
+        s.control &= ~C4000_CTL_PERR_MASK;
     LOGD("c4000", "CONTROL <- %08x", s.control);
 }
 
@@ -128,6 +148,25 @@ void c4000_sysctl_reset(void)
     s.status = 0;
     /* shmem keeps its contents across a soft reset, as the hardware does;
      * only the power-on value is zero (BSS). */
+}
+
+/* The PARITY_GEN bit is inverted against the AGS one: 0 selects even. */
+bool c4000_sysctl_evenpar(void)
+{
+    return (s.control & C4000_CTL_PARITY_GEN) == 0;
+}
+
+/* Latch the failing byte lanes (lane 0 = the longword's first byte = the
+ * CONTROL bit 31 lane) and report whether the read should bus-error: only
+ * with ENABLE_BERR set. Without it the data is returned and the lanes stay
+ * latched for the ROM to snapshot. */
+bool c4000_sysctl_parity_error(uint32_t lanes)
+{
+    for (int i = 0; i < 4; i++)
+        if (lanes & (1u << i))
+            s.control |= 0x80000000u >> i;
+    LOGD("c4000", "parity error lanes %x -> control %08x", lanes, s.control);
+    return (s.control & C4000_CTL_ENABLE_BERR) != 0;
 }
 
 void c4000_sysctl_info(FILE *fp)

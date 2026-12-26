@@ -365,14 +365,16 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
     fi
 fi
 
-# Cisco 4000: the monitor ROM runs to the main-memory parity test and
-# stops there. Without parity logic the test cannot inject its bus
-# error, so it reports the failure and aborts -- the stopping point is the
-# acceptance criterion, the parity behaviour is not. SKIP without the ROM.
+# Cisco 4000: the monitor ROM passes the main-memory parity test
+# (the bus RAM path models it) and goes on to the shared-memory one, where it
+# stops. Shared-memory parity and its level-6 interrupt come later, so that
+# test cannot generate them and reports the failure and aborts -- the
+# stopping point is the acceptance criterion, the parity behaviour is not.
+# SKIP without ROM.
 C4000_ROM=software/4000/rom.bin
 if [ -e "$C4000_ROM" ]; then
     out=$($EMU --platform c4000 -q -r "$C4000_ROM" --max-cycles 200000000 \
-        --until "failed main memory parity test" </dev/null 2>&1)
+        --until "failed shared memory parity test" </dev/null 2>&1)
     rc=$?
     if [ $rc -eq 0 ]; then
         echo "PASS c4000-parity-stop"

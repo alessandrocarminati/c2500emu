@@ -6,6 +6,7 @@
 #include "dev/flash.h"
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
+#include "dev/c4000_sysctl.h"
 #include "state.h"
 
 #define MAX_IO 24   /* a full AGS cage: 14 cards + 4 on-board regions, room to spare */
@@ -20,7 +21,7 @@ static uint32_t  rom_size;
 static uint8_t  *ags_image;       /* PROM1 system image (--ags-image) */
 static uint32_t  ags_image_size;
 static uint32_t  ags_image_base;  /* the variant's PROM1 bank it is mapped at */
-static uint8_t  *ram_par;         /* AGS main-memory parity: 1 bit per byte */
+static uint8_t  *ram_par;         /* AGS/c4000 main-memory parity: 1 bit/byte */
 static uint32_t  ram_par_size;    /* ram_par bytes = (ram_size + 7) / 8 */
 static io_region io[MAX_IO];
 static int       n_io;
@@ -41,19 +42,29 @@ void bus_init(uint32_t size, uint32_t iomem_size)
     ram_size  = size;
     ram_mask  = size - 1;
     ram_limit = MB(16);
-    if (platform == PLATFORM_AGS) {
+    if (platform == PLATFORM_AGS || platform == PLATFORM_C4000) {
         ram_par_size = (size + 7) / 8;
         ram_par = calloc(1, ram_par_size);
         if (!ram_par) {
             LOGE("bus", "out of memory allocating parity for %u bytes of RAM", size);
             exit(1);
         }
-        /* RAM starts zeroed and the control register resets to odd parity
-         * (ags_sysctl_reset), so every byte's parity bit is 1; that keeps
-         * reads consistent until the first write recomputes them. A software
-         * reset leaves RAM and the parity bits intact, as the hardware does,
-         * and --load-state restores the array alongside RAM (bus_state). */
-        memset(ram_par, 0xff, ram_par_size);
+        /* RAM starts zeroed. The AGS control register resets to odd parity
+         * (ags_sysctl_reset), so every parity bit is 1, the odd-parity bit
+         * for a zero byte, and reads only ever happen in odd mode. The c4000
+         * one resets to even (CONTROL 0): the bits stay 0 (calloc), the
+         * even-parity bit for a zero byte. Musashi's reset reads the vectors
+         * from address 0/4 -- page 0, which the monitor deliberately leaves
+         * out of its parity initialisation -- before the first instruction,
+         * and the reset check (error 3) requires the PERR lanes to be clear
+         * by then, so the reset-time state must be consistent for the zeroed
+         * vectors. The monitor's first main-memory accesses are all writes
+         * (each write computes the parity for the current PARITY_GEN), so
+         * the 0s stay consistent until then. A software reset leaves RAM and
+         * the parity bits intact, as the hardware does, and --load-state
+         * restores the array alongside RAM (bus_state). */
+        if (platform == PLATFORM_AGS)
+            memset(ram_par, 0xff, ram_par_size);
     }
 }
 
@@ -244,6 +255,25 @@ static uint32_t ram_parity_check(uint32_t addr, int size)
     return bad;
 }
 
+/* Failing byte lanes of the longword containing addr. The 4000
+ * checks all four bytes of the longword on any read -- the monitor's read
+ * subtests expect all four lanes (0x0f) even for a byte read -- so a narrow
+ * access still reports every bad byte of its longword. Lane 0 is the
+ * longword's first (most significant, big-endian) byte; CONTROL_PARITY0 is
+ * the control register's bit 31. */
+static uint32_t c4000_ram_parity_check(uint32_t addr)
+{
+    bool even = c4000_sysctl_evenpar();
+    uint32_t base = addr & ~3u;
+    uint32_t bad = 0;
+    for (int i = 0; i < 4; i++) {
+        uint32_t a = base + (uint32_t)i;
+        if (par_read(a) != par_expected(ram[a & ram_mask], even))
+            bad |= 1u << i;
+    }
+    return bad;
+}
+
 static uint8_t mem_read8(enum region_kind k, uint32_t a)
 {
     switch (k) {
@@ -271,6 +301,14 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
                 uint32_t lanes = ram_parity_check(addr, size);
                 if (lanes) {
                     ags_sysctl_parity_error(lanes);
+                    f->faulted = true;
+                    f->addr = addr;
+                    return 0;
+                }
+            }
+            if (platform == PLATFORM_C4000) {
+                uint32_t lanes = c4000_ram_parity_check(addr);
+                if (lanes && c4000_sysctl_parity_error(lanes)) {
                     f->faulted = true;
                     f->addr = addr;
                     return 0;
@@ -325,6 +363,14 @@ uint32_t bus_read(uint32_t addr, int size, bus_fault *f)
     }
 
     /* memory-backed, byte by byte (handles misalignment and region edges) */
+    if (platform == PLATFORM_C4000 && k == R_RAM) {
+        uint32_t lanes = c4000_ram_parity_check(addr);
+        if (lanes && c4000_sysctl_parity_error(lanes)) {
+            f->faulted = true;
+            f->addr = addr;
+            return 0;
+        }
+    }
     uint32_t v = 0;
     for (int i = 0; i < size; i++) {
         uint32_t a = addr + (uint32_t)i;
@@ -354,7 +400,9 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
 
     switch (k) {
     case R_RAM: {
-        bool even = platform == PLATFORM_AGS && ags_sysctl_evenpar();
+        bool even = platform == PLATFORM_C4000 ? c4000_sysctl_evenpar()
+                  : platform == PLATFORM_AGS   ? ags_sysctl_evenpar()
+                  : false;
         for (int i = 0; i < size; i++) {
             uint32_t a = addr + (uint32_t)i;
             if (a >= ram_limit) {
@@ -364,7 +412,7 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
             }
             uint8_t b = (uint8_t)(val >> (8 * (size - 1 - i)));
             ram[a & ram_mask] = b;
-            if (platform == PLATFORM_AGS)
+            if (platform == PLATFORM_AGS || platform == PLATFORM_C4000)
                 par_write(a, par_expected(b, even));
         }
         return;
