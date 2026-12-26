@@ -231,6 +231,31 @@ static bool test_reset(void)
     return true;
 }
 
+/* --nim parsing: an explicit eim@SLOT takes that slot; a bare eim (no @SLOT)
+ * takes the lowest slot still free -- the AGS --card rule. (main.c fits the
+ * @SLOT cards first, so a bare eim here sees the slots already taken.) */
+static bool test_parse_nim(void)
+{
+    const char *nim[C4000_EIM_SLOTS] = { NULL, NULL, NULL };
+    char eim[] = "eim";
+    /* bare eim -> the lowest free slot, 0 */
+    REQUIRE(c4000_parse_nim(eim, nim) == 0);
+    REQUIRE(nim[0] != NULL);
+    REQUIRE(nim[1] == NULL && nim[2] == NULL);
+    /* an explicit slot is honoured even with a lower slot free */
+    char e2[] = "eim@2";
+    REQUIRE(c4000_parse_nim(e2, nim) == 0);
+    REQUIRE(nim[2] != NULL && nim[1] == NULL);
+    /* bare eim -> the next free slot, 1 */
+    char eim2[] = "eim";
+    REQUIRE(c4000_parse_nim(eim2, nim) == 0);
+    REQUIRE(nim[1] != NULL);
+    /* all three slots are taken: a further bare eim is refused */
+    char eim3[] = "eim";
+    REQUIRE(c4000_parse_nim(eim3, nim) == -1);
+    return true;
+}
+
 int main(void)
 {
     log_verbosity = LOG_ERROR;   /* the card's init log is not test output */
@@ -239,6 +264,7 @@ int main(void)
         { "csr1-vector", test_csr1_vector },
         { "irq-vector", test_irq_vector },
         { "reset", test_reset },
+        { "parse-nim", test_parse_nim },
     };
     unsigned passed = 0, failed = 0;
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++) {

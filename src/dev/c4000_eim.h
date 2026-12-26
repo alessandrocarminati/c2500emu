@@ -32,8 +32,9 @@
  * open each backend, place its LANCE unit in the slot and wire the level-3
  * vector provider. 0 on success, -1 (logged) on a bad backend spec. */
 int  c4000_eim_init(const char *const *nim_eth);
-/* --nim eim@SLOT[,eth=SPEC]: parse one option into nim_eth (see the .c).
- * 0 on success, -1 (message on stderr) otherwise. */
+/* --nim eim[@SLOT][,eth=SPEC]: parse one option into nim_eth; a bare eim (no
+ * @SLOT) takes the lowest slot still free (see the .c). 0 on success, -1
+ * (message on stderr) otherwise. */
 int  c4000_parse_nim(char *arg, const char **nim_eth);
 void c4000_eim_reset(void);
 const io_region *c4000_eim_region(int slot);

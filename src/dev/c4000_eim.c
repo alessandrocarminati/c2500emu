@@ -99,10 +99,13 @@ static unsigned int eim_vector(void)
     return 0;
 }
 
-/* --nim eim@SLOT[,eth=SPEC]: fit a single-port Ethernet card in SLOT (0-2).
- * SPEC uses the same backend syntax as --eth0 and is optional (without it the
- * card has no cable). Splits `arg` in place at the commas so SPEC keeps
- * pointing into argv. 0 on success, -1 (message on stderr) otherwise. */
+/* --nim eim[@SLOT][,eth=SPEC]: fit a single-port Ethernet card. SLOT (0-2)
+ * picks the slot; omitted, the card takes the lowest slot still free -- the
+ * same rule the AGS --card MODEL uses (main.c fits the @SLOT cards first so a
+ * bare eim sees which slots are taken). SPEC uses the same backend syntax as
+ * --eth0 and is optional (without it the card has no cable). Splits `arg` in
+ * place at the commas so SPEC keeps pointing into argv; the '@' is left in
+ * place (see below). 0 on success, -1 (message on stderr) otherwise. */
 int c4000_parse_nim(char *arg, const char **nim_eth)
 {
     char *comma = strchr(arg, ',');
@@ -110,25 +113,42 @@ int c4000_parse_nim(char *arg, const char **nim_eth)
         *comma = '\0';                       /* sel = arg, rest = comma + 1 */
     const char *rest = comma ? comma + 1 : NULL;
 
+    /* The model name is arg up to the '@' (or to the end for a bare eim).
+     * The '@' is deliberately left in place: main.c fits the eim@SLOT cards
+     * before the bare ones and tells them apart with sel_has_slot() after
+     * parsing, which needs the '@' to survive -- the same invariant
+     * ags_declare_card keeps. */
     char *at = strchr(arg, '@');
-    if (!at) {
-        fprintf(stderr, "--nim: expected eim@SLOT[,eth=SPEC]\n");
+    size_t mlen = at ? (size_t)(at - arg) : strlen(arg);
+    if (mlen != 3 || strncasecmp(arg, "eim", 3) != 0) {
+        fprintf(stderr, "--nim: unknown card '%.*s' (only eim)\n", (int)mlen, arg);
         return -1;
     }
-    *at = '\0';
-    if (strcasecmp(arg, "eim") != 0) {
-        fprintf(stderr, "--nim: unknown card '%s' (only eim)\n", arg);
-        return -1;
-    }
-    char *end;
-    unsigned long slot = strtoul(at + 1, &end, 10);
-    if (!*(at + 1) || *end || slot >= C4000_EIM_SLOTS) {
-        fprintf(stderr, "--nim: slot must be 0-%d\n", C4000_EIM_SLOTS - 1);
-        return -1;
-    }
-    if (nim_eth[slot]) {
-        fprintf(stderr, "--nim: slot %lu is already fitted\n", slot);
-        return -1;
+
+    unsigned long slot;
+    if (at) {                                /* eim@SLOT: the slot named */
+        char *end;
+        slot = strtoul(at + 1, &end, 10);
+        if (!*(at + 1) || *end || slot >= C4000_EIM_SLOTS) {
+            fprintf(stderr, "--nim: slot must be 0-%d\n", C4000_EIM_SLOTS - 1);
+            return -1;
+        }
+        if (nim_eth[slot]) {
+            fprintf(stderr, "--nim: slot %lu is already fitted\n", slot);
+            return -1;
+        }
+    } else {                                 /* bare eim: the lowest slot free */
+        slot = C4000_EIM_SLOTS;
+        for (unsigned long s = 0; s < C4000_EIM_SLOTS; s++)
+            if (!nim_eth[s]) {
+                slot = s;
+                break;
+            }
+        if (slot >= C4000_EIM_SLOTS) {
+            fprintf(stderr, "--nim: no free eim slot (0-%d all taken)\n",
+                    C4000_EIM_SLOTS - 1);
+            return -1;
+        }
     }
 
     const char *spec = "none";               /* no eth= key: no cable */

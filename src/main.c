@@ -113,8 +113,9 @@ static void usage(FILE *fp)
 "                          negotiation)\n"
 "\n"
 "Cisco 4000 Ethernet NIM (--platform c4000 only):\n"
-"      --nim eim@N,eth=SPEC  fit a single-port Ethernet card (EIM) in slot N\n"
-"                          (0-2); SPEC is the same backend as --eth0 (none,\n"
+"      --nim eim[@N][,eth=SPEC]  fit a single-port Ethernet card (EIM) in slot\n"
+"                          N (0-2); N may be omitted, taking the lowest free\n"
+"                          slot. SPEC is the same backend as --eth0 (none,\n"
 "                          tap:NAME, udp:LPORT:HOST:RPORT), e.g.\n"
 "                          --nim eim@0,eth=udp:5001:127.0.0.1:4000\n"
 "\n"
@@ -170,12 +171,13 @@ static uint64_t parse_u64(const char *s, const char *what)
     return v;
 }
 
-/* True when the first comma-separated part of a --card argument names a slot
- * (MODEL@SLOT), as against a bare MODEL that takes the lowest free slot. The
- * @SLOT cards are fitted first so a bare MODEL then sees which slots are free.
- * Works on the string before or after ags_declare_card has split it in
- * place: once split, the first part is NUL-terminated and still holds the '@'. */
-static bool card_has_slot(const char *s)
+/* True when the first comma-separated part of a MODEL[@SLOT] selector names a
+ * slot (MODEL@SLOT), as against a bare MODEL that takes the lowest free slot.
+ * The @SLOT cards are fitted first -- both --card and --nim run a two-pass fit
+ * -- so a bare MODEL then sees which slots are free. Works on the string
+ * before or after the fit function has split it in place: once split, the first
+ * part is NUL-terminated and still holds the '@'. */
+static bool sel_has_slot(const char *s)
 {
     const char *comma = strchr(s, ',');
     size_t len = comma ? (size_t)(comma - s) : strlen(s);
@@ -509,9 +511,14 @@ int main(int argc, char **argv)
                     "--eth0/--eth1/--serial0/--serial1/--aux/--mac do not apply\n");
             return 1;
         }
-        for (int i = 0; i < n_nim_sels; i++)
-            if (c4000_parse_nim(nim_sels[i], cfg.nim_eth) != 0)
-                return 1;
+        /* Cards that name a slot (@) are fitted first, in command-line order,
+         * so a bare eim (no @) then takes the lowest slot still free -- the
+         * same two-pass order the AGS --card MODEL uses. */
+        for (int pass = 0; pass < 2; pass++)
+            for (int i = 0; i < n_nim_sels; i++)
+                if (sel_has_slot(nim_sels[i]) == (pass == 0) &&
+                    c4000_parse_nim(nim_sels[i], cfg.nim_eth) != 0)
+                    return 1;
         if (!ram_given)
             cfg.ram_mb = 16;
     } else {
@@ -546,7 +553,7 @@ int main(int argc, char **argv)
          * Each group keeps its command-line order. */
         for (int pass = 0; pass < 2; pass++)
             for (int i = 0; i < n_card_sels; i++)
-                if (card_has_slot(card_sels[i]) == (pass == 0) &&
+                if (sel_has_slot(card_sels[i]) == (pass == 0) &&
                     ags_declare_card(&cfg.ags, card_sels[i]) != 0)
                     return 1;
         /* --nvram alone is enough to get the NVRAM card: fit it here so
