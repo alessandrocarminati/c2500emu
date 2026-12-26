@@ -92,6 +92,10 @@ enum emu_ags machine_ags_variant(void);
  * 0 for a model the 2500 family does not have. */
 uint8_t machine_board_type(int model);
 
+/* True when the board is a 2511 with its sixteen async lines fitted:
+ * the CD2430 UARTs replace the absent-LSS probe reply. */
+bool machine_has_lines(void);
+
 /* Exact emulated time in CPU cycles, valid inside device handlers too. */
 uint64_t machine_cycles(void);
 /* Replace the backend of a port at run time ("cable swap").

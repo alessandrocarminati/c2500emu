@@ -63,7 +63,8 @@ static void usage(FILE *fp)
 "                          them (defaults: 2501, MAC 0000.0c00.0001)\n"
 "      --board MODEL       2500 board model, sets the cookie interface set:\n"
 "                          2501 1E2T, 2502 1R2T, 2503 1E2T1B, 2504 1R2T1B,\n"
-"                          2513 1R2T1E, 2514 2E2T, 2515 2R2T\n"
+"                          2511 1E2T + 16 async lines, 2513 1R2T1E,\n"
+"                          2514 2E2T, 2515 2R2T\n"
 "      --c3000             the board is a Cisco 3000 (cookie processor byte 5);\n"
 "                          combine with --board 2501 to 2504 to choose the\n"
 "                          interfaces\n"
@@ -476,8 +477,8 @@ int main(int argc, char **argv)
         case OPT_BOARD:
             cfg.board = (int)parse_u64(optarg, "board");
             if (machine_board_type(cfg.board) == 0) {
-                fprintf(stderr, "--board: 2501, 2502, 2503, 2504, 2513, 2514 "
-                        "or 2515\n");
+                fprintf(stderr, "--board: 2501, 2502, 2503, 2504, 2511, "
+                        "2513, 2514 or 2515\n");
                 return 1;
             }
             break;
@@ -554,9 +555,10 @@ int main(int argc, char **argv)
                     "(--eth0/--eth1)\n");
             return 1;
         }
-        if (cfg.c3000 && (cfg.board == 2513 || cfg.board == 2514 ||
-                          cfg.board == 2515)) {
-            fprintf(stderr, "--c3000 does not apply to --board 2513/2514/2515: "
+        if (cfg.c3000 && (cfg.board == 2511 || cfg.board == 2513 ||
+                          cfg.board == 2514 || cfg.board == 2515)) {
+            fprintf(stderr, "--c3000 does not apply to --board "
+                    "2511/2513/2514/2515: "
                     "use --board 2501 to 2504 to choose the interfaces\n");
             return 1;
         }

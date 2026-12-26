@@ -16,6 +16,9 @@ IOS914=software/2500/igs-bfpx.914-5
 # An 11.2 image for the --board model tests: it lists the Token Ring
 # and ISDN BRI interfaces the board cookie advertises.
 IOS112=software/2500/os/c2500-i-l.112-8.bin
+# The 2511 IOS for the --board 2511 test: it counts the sixteen
+# async lines the CD2430 UARTs provide.
+IOS2511=software/2500/os/c2511-i-l.120-17.bin
 # The EEPROM file is written as the router writes it: each run gets a fresh
 # copy of the repo image, so tests neither change it nor affect each other.
 NVRAM_SRC=nvram.bin
@@ -1437,6 +1440,25 @@ if [ -z "$QUICK" ]; then
         pass=$((pass + 1))
     else
         echo "FAIL bri-pair (run tests/ifpair.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+fi
+
+# The 2511's sixteen async lines: --board 2511 fits the CD2430 UARTs
+# and IOS counts them ("16 terminal line(s)"). The detect check needs no
+# --lines; SKIP without python3 or the image.
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP c2511-lines (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS2511" ]; then
+        echo "SKIP c2511-lines (missing $IOS2511)"
+        skip=$((skip + 1))
+    elif python3 -I tests/async_lines.py "$EMU" "$ROM" "$IOS2511" detect >/dev/null 2>&1; then
+        echo "PASS c2511-lines"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c2511-lines (run tests/async_lines.py by hand for details)"
         fail=$((fail + 1))
     fi
 fi

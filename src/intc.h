@@ -41,6 +41,8 @@ enum irq_source { IRQ_SRC_DUART = 0, IRQ_SRC_LANCE0, IRQ_SRC_LANCE1, IRQ_SRC_SER
                   IRQ_SRC_TOKEN0, IRQ_SRC_TOKEN1,
                   /* 2500 BRI: appended for the same reason. */
                   IRQ_SRC_BRI,
+                  /* 2511 async UARTs: appended for the same reason. */
+                  IRQ_SRC_CD2430,
                   IRQ_SRC_COUNT };
 /* IRQ_SRC_C4000_PERR: the 4000 shared-memory parity error, level 6,
  * which takes the normal autovector (30) -- no vector provider. */

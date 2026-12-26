@@ -23,6 +23,7 @@
 #include "dev/timer.h"
 #include "dev/tms380.h"
 #include "dev/mc68302.h"
+#include "dev/cd2430.h"
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
 #include "dev/ags_csce.h"
@@ -31,6 +32,7 @@
 #include "dev/c4000_eim.h"
 #include "dev/scc.h"
 #include "host/auxline.h"
+#include "host/lines.h"
 #include "host/env.h"
 #include "host/console.h"
 #include "host/net.h"
@@ -67,6 +69,7 @@ uint8_t machine_board_type(int model)
 {
     switch (model) {
     case 2501: return 0x07;   /* 1E2T:   Ethernet0, Serial0/1 */
+    case 2511: return 0x07;   /* 2511: the 2501 set plus 16 async lines (LSS) */
     case 2502: return 0x08;   /* 1R2T:   TokenRing0, Serial0/1 */
     case 2503: return 0x0b;   /* 1E2T1B: Ethernet0, Serial0/1, BRI0 */
     case 2504: return 0x0c;   /* 1R2T1B: TokenRing0, Serial0/1, BRI0 */
@@ -75,6 +78,11 @@ uint8_t machine_board_type(int model)
     case 2515: return 0x13;   /* 2R2T:   TokenRing0/1, Serial0/1 */
     default:   return 0;
     }
+}
+
+bool machine_has_lines(void)
+{
+    return machine_platform() == PLATFORM_C2500 && cfg.board == 2511;
 }
 
 /* The PROM1 system-image bank for the variant: CSC3/CSC4 use the 8 MB bank
@@ -166,6 +174,7 @@ void machine_reset_devices(void)
         hd64570_reset();
         tms380_reset();
         mc68302_reset();
+        cd2430_reset();
         flash_reset();
     } else if (cfg.platform == PLATFORM_C4000) {
         c4000_sysctl_reset();
@@ -342,10 +351,18 @@ static int init_c2500_devices(void)
     bus_add_io(mc68302_region());
     bus_add_io(mc68302_bar_region());
     /* Async serial block (LSS) of 2509-2512 boards: IOS probes it with
-     * probe reads to tell a 2511 from a 2501; nothing is fitted. */
-    static const io_region lss = { .name = "lss", .base = 0x02134000, .size = 0x100,
-                                   .absent = true };
-    bus_add_io(&lss);
+     * probe reads to tell a 2511 from a 2501; nothing is fitted.
+     * The 2511 fits its CD2430 UARTs instead: the chips at
+     * 0x02100000 and an LSS register that answers the probe. */
+    if (machine_has_lines()) {
+        cd2430_init();
+        bus_add_io(cd2430_region());
+        bus_add_io(cd2430_lss_region());
+    } else {
+        static const io_region lss = { .name = "lss", .base = 0x02134000, .size = 0x100,
+                                       .absent = true };
+        bus_add_io(&lss);
+    }
     if (cfg.eth[1] && cookie_board_type() != 0x14)
         LOGW("machine", "--eth1 with a single-Ethernet cookie (type %02x, dual is 14): "
              "the boot ROM and IOS will not service its interrupts", cookie_board_type());
@@ -894,6 +911,8 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         hd64570_step();
         tms380_step();
         mc68302_advance(advanced);
+        if (machine_has_lines())
+            cd2430_advance(advanced);
         nvram_step();
     } else if (cfg.platform == PLATFORM_C4000) {
         duart_advance(advanced);
@@ -918,6 +937,8 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         hd64570_poll_rx();
         tms380_poll_rx();
         mc68302_poll_rx();
+        if (machine_has_lines())
+            cd2430_poll();
         ags_mci_poll();
         ags_csce_poll();
         env_poll();
@@ -1037,6 +1058,7 @@ void machine_shutdown(void)
         csce_nets[i] = NULL;
     }
     auxline_close();
+    lines_close();
     env_close();
     bus_free();
 }

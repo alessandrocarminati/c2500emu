@@ -23,6 +23,7 @@
 #include "dev/timer.h"
 #include "dev/tms380.h"
 #include "dev/mc68302.h"
+#include "dev/cd2430.h"
 #include "dev/scc.h"
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
@@ -405,6 +406,8 @@ static void cmd_info(void)
     if (machine_platform() == PLATFORM_C2500) {
         tms380_info(stdout);
         mc68302_info(stdout);
+        if (machine_has_lines())
+            cd2430_info(stdout);
     }
     printf("cycles %llu (%.3f s emulated), instructions %llu, bus errors %llu\n",
            (unsigned long long)machine_total_cycles(),
