@@ -67,6 +67,18 @@ Main memory is selected with `-m MB` and is platform-specific: the 2500 takes
 large images such as 12.1 need in order to boot; the AGS RAM is fixed at
 8 MB and rejects `-m`.
 
+The Cisco 4000's Ethernet is a NIM card, fitted with `--nim eim@N,eth=SPEC`
+(N = slot 0-2). `SPEC` is the same backend as `--eth0` (`none`, `tap:NAME` or
+`udp:LPORT:HOST:RPORT`); `eth` is optional and a card fitted without it has no
+cable. IOS then lists an Ethernet interface:
+
+    ./c2500emu --platform c4000 --rom software/4000/rom.bin \
+               --c4000-image software/4000/c4000-i-mz.112-9.2 \
+               --nim eim@0,eth=udp:5001:127.0.0.1:4000 --confreg 0x0141
+
+Only the single-port Ethernet card (EIM) is modelled; empty slots bus-error, as
+on the real backplane.
+
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
 quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 `--telnet 2001` serves the console on `telnet 127.0.0.1 2001` (add

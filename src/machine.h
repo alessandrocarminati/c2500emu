@@ -7,6 +7,8 @@
 
 #define CPU_HZ 20000000u   /* 68EC030 at 20 MHz */
 
+#define C4000_NIM_MAX 3    /* NIM slots on the Cisco 4000 core board (== C4000_EIM_SLOTS) */
+
 typedef struct machine_config {
     enum emu_platform platform;  /* --platform: c2500 (default) or ags */
     enum emu_ags variant;        /* AGS board variant: --platform csc1..csc4 */
@@ -30,6 +32,9 @@ typedef struct machine_config {
     const char *eth[2];          /* network backend specs, NULL = none */
     const char *serial[2];       /* serial backend specs, NULL = no cable */
     const char *aux;             /* AGS AUX backend spec (tcp:PORT), NULL = none */
+    /* Cisco 4000 NIM slots (--nim), c4000 only: the Ethernet backend spec per
+     * slot, NULL = empty. Fitted by --nim eim@N,eth=SPEC. */
+    const char *nim_eth[C4000_NIM_MAX];
     /* Cookie (board identity). Without cookie_path the cookie starts zeroed
      * and is built from these; with it, the ones given override the file. */
     int         board;           /* 0 = not given, else 2501, 2514 */

@@ -10,7 +10,7 @@ MUSASHI := src/cpu/musashi
 
 APP_SRC := src/main.c src/machine.c src/bus.c src/cpu.c src/intc.c src/loader.c src/log.c src/state.c src/monitor.c src/idle.c src/ags_cards.c \
            src/dev/sysctl.c src/dev/nvram.c src/dev/cookie.c src/dev/timer.c \
-           src/dev/duart.c src/dev/flash.c src/dev/lance.c src/dev/hd64570.c src/dev/ags_sysctl.c src/dev/ags_nvram.c src/dev/ags_csce.c src/dev/ags_mci.c src/dev/c4000_sysctl.c src/dev/scc.c src/host/auxline.c src/host/console.c src/host/net.c
+           src/dev/duart.c src/dev/flash.c src/dev/lance.c src/dev/hd64570.c src/dev/ags_sysctl.c src/dev/ags_nvram.c src/dev/ags_csce.c src/dev/ags_mci.c src/dev/c4000_sysctl.c src/dev/c4000_eim.c src/dev/scc.c src/host/auxline.c src/host/console.c src/host/net.c
 APP_OBJ := $(APP_SRC:src/%.c=$(BUILD)/%.o)
 MCI_UNIT_OBJ := $(BUILD)/tests/ags_mci_unit.o $(BUILD)/dev/ags_mci.o \
                 $(BUILD)/host/net.o $(BUILD)/state.o $(BUILD)/intc.o $(BUILD)/log.o $(BUILD)/bus.o
@@ -19,12 +19,15 @@ CSCE_UNIT_OBJ := $(BUILD)/tests/ags_csce_unit.o $(BUILD)/dev/ags_csce.o $(BUILD)
 SCC_UNIT_OBJ := $(BUILD)/tests/ags_scc_unit.o $(BUILD)/dev/scc.o
 C4000_SYSCTL_UNIT_OBJ := $(BUILD)/tests/c4000_sysctl_unit.o \
                          $(BUILD)/dev/c4000_sysctl.o $(BUILD)/log.o
+C4000_EIM_UNIT_OBJ := $(BUILD)/tests/c4000_eim_unit.o \
+                      $(BUILD)/dev/c4000_eim.o $(BUILD)/dev/lance.o \
+                      $(BUILD)/dev/c4000_sysctl.o $(BUILD)/log.o
 
 # Musashi is third-party code: build it without our warning set.
 M68K_OBJ := $(BUILD)/m68k/m68kcpu.o $(BUILD)/m68k/m68kdasm.o $(BUILD)/m68k/m68kops.o \
             $(BUILD)/m68k/softfloat.o
 
-all: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit $(BUILD)/ags_csce_unit $(BUILD)/ags_scc_unit $(BUILD)/c4000_sysctl_unit
+all: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit $(BUILD)/ags_csce_unit $(BUILD)/ags_scc_unit $(BUILD)/c4000_sysctl_unit $(BUILD)/c4000_eim_unit
 
 c2500emu: $(APP_OBJ) $(M68K_OBJ)
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
@@ -97,11 +100,18 @@ $(BUILD)/tests/c4000_sysctl_unit.o: tests/c4000_sysctl_unit.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
 
+$(BUILD)/c4000_eim_unit: $(C4000_EIM_UNIT_OBJ)
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BUILD)/tests/c4000_eim_unit.o: tests/c4000_eim_unit.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
+
 # Stand-alone tools: no emulator code, no dependencies.
 udpswitch: tools/udpswitch.c
 	$(CC) $(CFLAGS) $(WARN) -o $@ $<
 
-test: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit $(BUILD)/ags_csce_unit $(BUILD)/ags_scc_unit $(BUILD)/c4000_sysctl_unit
+test: c2500emu udpswitch $(BUILD)/ags_mci_unit $(BUILD)/ags_timer_unit $(BUILD)/ags_csce_unit $(BUILD)/ags_scc_unit $(BUILD)/c4000_sysctl_unit $(BUILD)/c4000_eim_unit
 	tests/run.sh
 
 clean:
@@ -121,3 +131,4 @@ install-hooks:
 -include $(BUILD)/tests/ags_csce_unit.d
 -include $(BUILD)/tests/ags_scc_unit.d
 -include $(BUILD)/tests/c4000_sysctl_unit.d
+-include $(BUILD)/tests/c4000_eim_unit.d

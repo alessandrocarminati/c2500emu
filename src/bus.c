@@ -7,6 +7,7 @@
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
 #include "dev/c4000_sysctl.h"
+#include "dev/c4000_eim.h"
 #include "state.h"
 
 #define MAX_IO 24   /* a full AGS cage: 14 cards + 4 on-board regions, room to spare */
@@ -208,7 +209,9 @@ static enum region_kind ags_classify(uint32_t a)
  * 32 MB probe concludes "absent", not trap into the monitor. Flash
  * (0x03000000-0x03FFFFFF) is also fitted absent and reads 0 / discards
  * writes, so IOS's flash probe finds no image instead of trapping. The NIM
- * slots (0x08000000+) are absent: bus error. */
+ * slots (0x08000000 + slot*0x100000) decode only a fitted card's registers;
+ * an empty slot, and the gaps inside a fitted one, bus-error, which is how
+ * the firmware's slot probe finds an absent card. */
 static enum region_kind c4000_classify(uint32_t a)
 {
     if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
@@ -223,7 +226,10 @@ static enum region_kind c4000_classify(uint32_t a)
     if (a < 0x05200000u) return R_EMPTY_RO;        /* expansion RAM: absent */
     if (a < 0x06000000u) return R_FAULT;
     if (a < 0x07000000u) return R_IO;              /* shared-memory window */
-    return R_FAULT;                                /* NIM slots and above */
+    if (a >= C4000_SLOT_BASE &&
+        a < C4000_SLOT_BASE + C4000_EIM_SLOTS * C4000_SLOT_SEP)
+        return find_io(a) ? R_IO : R_FAULT;        /* NIM slots */
+    return R_FAULT;
 }
 
 static enum region_kind classify(uint32_t a)

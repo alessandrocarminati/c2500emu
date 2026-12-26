@@ -26,6 +26,7 @@
 #include "dev/ags_csce.h"
 #include "dev/ags_mci.h"
 #include "dev/c4000_sysctl.h"
+#include "dev/c4000_eim.h"
 #include "dev/scc.h"
 #include "host/auxline.h"
 #include "host/console.h"
@@ -140,6 +141,7 @@ void machine_reset_devices(void)
         flash_reset();
     } else if (cfg.platform == PLATFORM_C4000) {
         c4000_sysctl_reset();
+        c4000_eim_reset();
         timer_reset();
         duart_reset();
     } else {
@@ -432,7 +434,8 @@ static int init_c4000_devices(void)
     cfg.cookie_path = NULL;
     cfg.save_cookie = NULL;
     if (cfg.ags.n_cards)
-        LOGW("machine", "--card ignored: the 4000 has no Multibus cage");
+        LOGW("machine", "--card ignored: the 4000 has no Multibus cage "
+             "(its Ethernet NIMs use --nim)");
 
     nvram_init(machine_cycles, CPU_HZ);
     nvram_set_immediate();   /* the 4000's NVRAM driver does not poll */
@@ -457,6 +460,11 @@ static int init_c4000_devices(void)
     bus_add_io(nvram_region());
     bus_add_io(ags_timer_region());
     bus_add_io(duart_region());
+
+    /* Ethernet NIMs: fit the --nim cards, each a LANCE unit in its slot
+     * plus the card registers, and wire the level-3 vector provider. */
+    if (c4000_eim_init(cfg.nim_eth) != 0)
+        return -1;
 
     LOGI("machine", "Cisco 4000: control/status registers, board cookie, "
          "1 MB shmem window, 8254 timer, DUART console (channel A)");

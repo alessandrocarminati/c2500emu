@@ -88,6 +88,20 @@ else
     fail=$((fail + 1))
 fi
 
+# Firmware-free Cisco 4000 EIM card regressions: the id-prom card type
+# and version, the xx_csr1 interrupt vector, the level-3 vector provider
+# returning that vector for a LANCE brought up through its own init, and reset.
+out=$(timeout 30 ./build/c4000_eim_unit 2>&1)
+rc=$?
+if [ $rc -eq 0 ]; then
+    echo "PASS c4000-eim-unit"
+    pass=$((pass + 1))
+else
+    echo "FAIL c4000-eim-unit (exit $rc):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # run NAME MAX_CYCLES EXPECTED [extra emulator args...]
 run() {
     name=$1 cycles=$2 expect=$3
@@ -482,6 +496,32 @@ if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG" ]; then
     fi
 else
     echo "SKIP c4000-ios-boot (missing $C4000_ROM or $C4000_IMG)"
+    skip=$((skip + 1))
+fi
+
+# Cisco 4000 EIM Ethernet card: --nim eim@0,eth=none fits a single-port
+# LANCE card in slot 0. Its id-prom reports the single-Ethernet type (0x08), so
+# the interface scan creates one Ethernet interface and the boot banner
+# counts it. eth=none is enough: the interface is enumerated at init, before any
+# carrier is needed. SKIP without the ROM or the image.
+if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG" ]; then
+    NVF="$TMPDIR_T/c4000-eim-nvram.bin"
+    rm -f "$NVF"
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --c4000-image "$C4000_IMG" \
+        --confreg 0x0141 -n "$NVF" --nim eim@0,eth=none --max-cycles 2500000000 \
+        --until "1 Ethernet/IEEE 802.3 interface" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ] && printf '%s' "$out" |
+       grep -q "1 Ethernet/IEEE 802.3 interface"; then
+        echo "PASS c4000-ios-eim"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-ios-eim (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-ios-eim (missing $C4000_ROM or $C4000_IMG)"
     skip=$((skip + 1))
 fi
 

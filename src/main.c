@@ -8,6 +8,7 @@
 #include "bus.h"
 #include "cpu.h"
 #include "machine.h"
+#include "dev/c4000_eim.h"
 #include "monitor.h"
 #include "state.h"
 #include <unistd.h>
@@ -22,7 +23,8 @@ static void usage(FILE *fp)
 "      --platform NAME     emulated machine: c2500 (default), ags (= csc2),\n"
 "                          an AGS/CSC board variant: csc2, csc3, csc4\n"
 "                          (AGS: Multibus layout, SCC console; hardware partial),\n"
-"                          or c4000 (Cisco 4000; hardware partial, no NIMs yet)\n"
+"                          or c4000 (Cisco 4000; hardware partial, Ethernet\n"
+"                          NIM with --nim)\n"
 "\n"
 "Images:\n"
 "  -r, --rom FILE          boot ROM image (required)\n"
@@ -109,6 +111,12 @@ static void usage(FILE *fp)
 "                          127.0.0.1:PORT, one client at a time (no telnet\n"
 "                          negotiation)\n"
 "\n"
+"Cisco 4000 Ethernet NIM (--platform c4000 only):\n"
+"      --nim eim@N,eth=SPEC  fit a single-port Ethernet card (EIM) in slot N\n"
+"                          (0-2); SPEC is the same backend as --eth0 (none,\n"
+"                          tap:NAME, udp:LPORT:HOST:RPORT), e.g.\n"
+"                          --nim eim@0,eth=udp:5001:127.0.0.1:4000\n"
+"\n"
 "Run control:\n"
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
 "      --until TEXT        stop once the console prints TEXT (exit 0)\n"
@@ -176,12 +184,13 @@ int main(int argc, char **argv)
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
            OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
-           OPT_AUX };
+           OPT_AUX, OPT_NIM };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
         { "c4000-image",   required_argument, 0, OPT_C4000_IMAGE },
         { "card",          required_argument, 0, OPT_CARD },
+        { "nim",           required_argument, 0, OPT_NIM },
         { "aux",           required_argument, 0, OPT_AUX },
         { "ethernet",      required_argument, 0, OPT_ETHERNET },
         { "serial",        required_argument, 0, OPT_SERIAL },
@@ -252,6 +261,11 @@ int main(int argc, char **argv)
     enum { AGS_SEL_MAX = 32 };
     char *card_sels[AGS_SEL_MAX];
     int n_card_sels = 0;
+    /* --nim (c4000 NIM cards): at most one per slot. Collected as char *
+     * because c4000_parse_nim splits each in place so the eth= spec keeps
+     * pointing into argv. */
+    char *nim_sels[C4000_NIM_MAX];
+    int n_nim_sels = 0;
     bool ram_given = false;   /* --ram was given explicitly (else the 4000 wants 16) */
     int c;
 
@@ -301,6 +315,13 @@ int main(int argc, char **argv)
                 return 1;
             }
             card_sels[n_card_sels++] = optarg;
+            break;
+        case OPT_NIM:
+            if (n_nim_sels == C4000_NIM_MAX) {
+                fprintf(stderr, "too many --nim options\n");
+                return 1;
+            }
+            nim_sels[n_nim_sels++] = optarg;
             break;
         case OPT_ETHERNET:
             fprintf(stderr, "--ethernet was removed: use --card csc-e@N,eth=SPEC "
@@ -460,17 +481,25 @@ int main(int argc, char **argv)
             fprintf(stderr, "--c4000-image is c4000-only: the 2500 boots from flash\n");
             return 1;
         }
-    } else if (cfg.platform == PLATFORM_C4000) {
-        /* The 4000 has no Multibus cage and no 2500-style
-         * fixed Ethernet/serial ports, so none of those options apply. RAM
-         * defaults to 16 MB: the monitor's sizing probe assumes it. */
-        if (n_card_sels || cfg.eth[0] || cfg.eth[1] || cfg.serial[0] ||
-            cfg.serial[1] || cfg.aux || cfg.has_mac) {
-            fprintf(stderr, "the 4000 has no Multibus cage, fixed Ethernet, serial "
-                    "ports or AUX port yet: --card/--eth0/--eth1/"
-                    "--serial0/--serial1/--aux/--mac do not apply\n");
+        if (n_nim_sels) {
+            fprintf(stderr, "--nim is c4000-only: the 2500's Ethernet is fixed "
+                    "(--eth0/--eth1)\n");
             return 1;
         }
+    } else if (cfg.platform == PLATFORM_C4000) {
+        /* The 4000 has no Multibus cage and no 2500-style fixed Ethernet/serial
+         * ports; its Ethernet NIMs are fitted with --nim. RAM defaults
+         * to 16 MB: the monitor's sizing probe assumes it. */
+        if (n_card_sels || cfg.eth[0] || cfg.eth[1] || cfg.serial[0] ||
+            cfg.serial[1] || cfg.aux || cfg.has_mac) {
+            fprintf(stderr, "the 4000 has no Multibus cage or 2500-style fixed "
+                    "ports: fit Ethernet with --nim eim@N,eth=SPEC; --card/"
+                    "--eth0/--eth1/--serial0/--serial1/--aux/--mac do not apply\n");
+            return 1;
+        }
+        for (int i = 0; i < n_nim_sels; i++)
+            if (c4000_parse_nim(nim_sels[i], cfg.nim_eth) != 0)
+                return 1;
         if (!ram_given)
             cfg.ram_mb = 16;
     } else {
@@ -481,6 +510,10 @@ int main(int argc, char **argv)
         if (cfg.c4000_image) {
             fprintf(stderr, "--c4000-image is c4000-only: the AGS loads its PROM1 "
                     "image with --ags-image\n");
+            return 1;
+        }
+        if (n_nim_sels) {
+            fprintf(stderr, "--nim is c4000-only: the AGS fits cards with --card\n");
             return 1;
         }
         if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1]) {
