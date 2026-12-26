@@ -42,6 +42,7 @@ void lance_state(state *s) { (void)s; }
 void c4000_eim_state(state *s) { (void)s; }
 void flash_state(state *s) { (void)s; }
 void hd64570_state(state *s) { (void)s; }
+void tms380_state(state *s) { (void)s; }
 
 /* Only the fitted I/O region is used, not flash or parity-backed RAM. */
 static _Noreturn void unexpected_handler(const char *name)

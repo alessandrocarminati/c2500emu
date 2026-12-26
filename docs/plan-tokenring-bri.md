@@ -1,8 +1,8 @@
 # Plan: Token Ring and ISDN BRI
 
-Status: **plan only, nothing implemented.** Reference notes for a
-planned implementation. Anything marked *verify* has not been checked
-against a running image yet.
+Status: the Token Ring half is **implemented** (`src/dev/tms380.c`,
+`--token0`/`--token1`); the ISDN BRI half is **plan only**. Anything marked
+*verify* has not been checked against a running image yet.
 
 ## Where they plug in
 

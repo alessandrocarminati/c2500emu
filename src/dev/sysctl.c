@@ -11,8 +11,9 @@
  *               like reg3 (observed: the ROM pulses 0x000F before starting
  *               IOS, IOS pulses Ethernet0's bit before initialising it)
  *  off 6  reg3  interface interrupt status, read by the level 4 handler:
- *               one bit per LANCE, see lance.c (live interrupt
- *               state; the original only echoed the last written value)
+ *               live state of the interface sources -- Ethernet (lance.c),
+ *               serial (hd64570.c) and Token Ring (tms380.c); the original
+ *               only echoed the last written value
  *  off 8  reg4  unknown
  *  off A  reg5  Cancun ASIC register: 0x6F48 after
  *               reset, flash SIMM bits 12:9 from the flash model
@@ -27,6 +28,7 @@
 #include "../intc.h"
 #include "lance.h"
 #include "hd64570.h"
+#include "tms380.h"
 #include "../state.h"
 
 static uint16_t regs[6];
@@ -65,7 +67,8 @@ static uint16_t sysctl_read16(void *o, uint32_t off)
     if (idx == 0)
         regs[0] &= 0x00ff;
     if (idx == 3)   /* interface interrupt status (see lance_irq_bit) */
-        v = (uint16_t)((interfaces_int & ~0x040f) | lance_irq_status() | hd64570_irq_status());
+        v = (uint16_t)((interfaces_int & ~0x043f) | lance_irq_status() |
+                       hd64570_irq_status() | tms380_irq_status());
     return v;
 }
 
@@ -80,6 +83,7 @@ static void sysctl_write16(void *o, uint32_t off, uint16_t v)
         interfaces_int = v;
     if (idx == 2) {   /* network reset lines */
         lance_reset_lines(v);
+        tms380_reset_lines(v);
         if (v & 0x0004)
             hd64570_reset();
     }

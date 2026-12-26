@@ -37,6 +37,8 @@ enum irq_source { IRQ_SRC_DUART = 0, IRQ_SRC_LANCE0, IRQ_SRC_LANCE1, IRQ_SRC_SER
                    * bit positions in the snapshotted lines[] mask, so the sources
                    * above must keep their values or old snapshots misread. */
                   IRQ_SRC_LANCE2, IRQ_SRC_LANCE3, IRQ_SRC_LANCE4, IRQ_SRC_LANCE5,
+                  /* 2500 Token Ring: appended for the same reason. */
+                  IRQ_SRC_TOKEN0, IRQ_SRC_TOKEN1,
                   IRQ_SRC_COUNT };
 /* IRQ_SRC_C4000_PERR: the 4000 shared-memory parity error, level 6,
  * which takes the normal autovector (30) -- no vector provider. */

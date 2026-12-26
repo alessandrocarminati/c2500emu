@@ -21,6 +21,7 @@
 #include "dev/nvram.h"
 #include "dev/sysctl.h"
 #include "dev/timer.h"
+#include "dev/tms380.h"
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
 #include "dev/ags_csce.h"
@@ -43,6 +44,7 @@ static uint8_t  *ags_img;       /* PROM1 system image (--ags-image) */
 static uint8_t  *c4000_img;     /* EPROM system-image block (--c4000-image) */
 static netdev   *nets[2];
 static netdev   *serials[2];
+static netdev   *token_nets[2];
 static netdev   *mci_nets[AGS_MCI_UNITS][AGS_MCI_MAX_CHAN];
 static netdev   *csce_nets[AGS_CSC_E_SLOTS];
 static uint32_t  rom_size;
@@ -160,6 +162,7 @@ void machine_reset_devices(void)
         duart_reset();
         lance_reset();
         hd64570_reset();
+        tms380_reset();
         flash_reset();
     } else if (cfg.platform == PLATFORM_C4000) {
         c4000_sysctl_reset();
@@ -258,13 +261,10 @@ static int init_c2500_devices(void)
     }
     cookie_describe();
     {
-        /* The Token Ring (TMS380) and BRI (MC68302) chips are not emulated
-         * yet: IOS still creates the interfaces from the cookie, but
-         * they have no hardware behind them, so keep them shut down. */
+        /* The BRI (MC68302) chip is not emulated yet: IOS still creates
+         * the interface from the cookie, but it has no hardware behind it,
+         * so keep it shut down. */
         uint8_t bt = cookie_board_type();
-        if (bt == 0x08 || bt == 0x0c || bt == 0x12 || bt == 0x13)
-            LOGW("machine", "board type %02x has Token Ring: the TMS380 is not "
-                 "emulated yet, keep the interface shut down", bt);
         if (bt == 0x0b || bt == 0x0c)
             LOGW("machine", "board type %02x has BRI: the MC68302 is not "
                  "emulated yet, keep the interface shut down", bt);
@@ -311,6 +311,23 @@ static int init_c2500_devices(void)
     }
     bus_add_io(hd64570_region());
     bus_add_io(hd64570_devreg_region());
+    /* Token Ring (TMS380): ring 0 at 0x02131000, ring 1 of a 2R2T
+     * board at 0x02133000. Both regions answer like the LANCEs'; IOS only
+     * creates the interfaces the cookie advertises. */
+    tms380_init();
+    for (int i = 0; i < 2; i++) {
+        if (cfg.token[i] && !strncmp(cfg.token[i], "tap:", 4)) {
+            LOGE("machine", "Token Ring carries frames: use none or udp:, not tap:");
+            return -1;
+        }
+        token_nets[i] = net_open(cfg.token[i]);
+        if (!token_nets[i])
+            return -1;
+        tms380_attach(i, token_nets[i]);
+        LOGI("machine", "TokenRing%d: %s", i, net_describe(token_nets[i]));
+    }
+    bus_add_io(tms380_region(0));
+    bus_add_io(tms380_region(1));
     /* Async serial block (LSS) of 2509-2512 boards: IOS probes it with
      * probe reads to tell a 2511 from a 2501; nothing is fitted. */
     static const io_region lss = { .name = "lss", .base = 0x02134000, .size = 0x100,
@@ -860,6 +877,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         duart_advance(advanced);
         lance_step();
         hd64570_step();
+        tms380_step();
         nvram_step();
     } else if (cfg.platform == PLATFORM_C4000) {
         duart_advance(advanced);
@@ -882,6 +900,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
             pace();
         lance_poll_rx();
         hd64570_poll_rx();
+        tms380_poll_rx();
         ags_mci_poll();
         ags_csce_poll();
         env_poll();
@@ -986,7 +1005,8 @@ void machine_shutdown(void)
     for (int i = 0; i < 2; i++) {
         net_close(nets[i]);
         net_close(serials[i]);
-        nets[i] = serials[i] = NULL;
+        net_close(token_nets[i]);
+        nets[i] = serials[i] = token_nets[i] = NULL;
     }
     for (int i = 0; i < AGS_MCI_UNITS; i++)
         for (int p = 0; p < AGS_MCI_MAX_CHAN; p++) {

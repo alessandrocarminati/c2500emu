@@ -147,6 +147,12 @@ snapshot keeps its own uptime.
     --eth0 udp:5000:127.0.0.1:5001  one frame per UDP datagram; run a second
                                     emulator with udp:5001:127.0.0.1:5000 to
                                     put both routers on the same segment
+    --token0 udp:6000:127.0.0.1:6001  Token Ring (TMS380) on the 2502/2504/
+                                    2513/2515 boards: one frame per UDP
+                                    datagram, as Ethernet; point two
+                                    emulators at each other to join their
+                                    rings (`--token1` is the second ring of
+                                    a 2515)
 
 Without `--eth0` the port has no cable. Cables can also be plugged,
 swapped or pulled while the router runs: `Ctrl-] d`, then for example
@@ -353,10 +359,10 @@ The `--board` models set the cookie's interface-set byte (E = Ethernet,
 R = Token Ring, B = BRI, T = serial): 2501 is 1 Ethernet + 2 serial, 2502 is
 1 Token Ring + 2 serial, 2503 adds a BRI, 2504 is 1 Token Ring + 2 serial +
 BRI, 2513 is 1 Token Ring + 1 Ethernet + 2 serial, 2514 is 2 Ethernet + 2
-serial, 2515 is 2 Token Ring + 2 serial. The Token Ring (TMS380) and BRI
-(MC68302) chips are not emulated yet: IOS still lists those interfaces from
-the cookie, but with no hardware behind them, so keep them shut down (the
-emulator warns at start-up).
+serial, 2515 is 2 Token Ring + 2 serial. The Token Ring (TMS380) is
+emulated -- `--token0`/`--token1` (see Networking) --; the BRI (MC68302) is
+not yet: IOS still lists that interface from the cookie, but with no hardware
+behind it, so keep it shut down (the emulator warns at start-up).
 
 The cookie shipped in `IOS/` says "2 Ethernet" (type `0x02`), a board
 **without serial ports**: IOS lists no Serial interfaces and rejects
@@ -393,6 +399,9 @@ does. `--confreg` is written to the `--nvram` file like any other change.
   tested). Serial0/1 (HD64570) work with `--board 2501`
   (or 2514) and `--serial0 udp:LPORT:HOST:RPORT`: two emulators back to back
   bring up Cisco HDLC and ping (IOS 10.3 and 12.1 tested).
+- TokenRing0 (TMS380, Madge firmware) works on the Token Ring boards:
+  `--token0 udp:LPORT:HOST:RPORT` joins two emulators on a ring and they
+  ping (2502, 2504 and 2513 with IOS 11.2 tested; `tests/ifpair.py`).
 - Flash is one or two SIMMs of four bit-reversed Intel 28F016SA chips
   (`--flash-size 4|8|16`; 16 = two 8 MB SIMMs, the 2500's maximum). The
   SIMMs are reported in the Cancun ASIC register, so IOS shows "4096K",
