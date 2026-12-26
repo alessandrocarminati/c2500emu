@@ -194,6 +194,8 @@ uint16_t flash_asic_bits(void)
     return (uint16_t)((nsimms < 2 ? 0x0800 : 0) | code << 9);
 }
 
+uint32_t flash_size(void) { return bank_size; }
+
 int flash_save(const char *path)
 {
     FILE *f = fopen(path, "wb");

@@ -145,6 +145,7 @@ void machine_reset_devices(void)
         c4000_eim_reset();
         timer_reset();
         duart_reset();
+        flash_reset();
     } else {
         ags_sysctl_reset();
         ags_csce_reset();
@@ -427,9 +428,18 @@ static int init_c4000_devices(void)
 {
     if (cfg.ags_image)
         LOGW("machine", "--ags-image ignored: the 4000 has no PROM1 system image");
-    if (cfg.flash_path || cfg.save_flash)
-        LOGW("machine", "--flash/--save-flash ignored: the 4000 has no flash");
-    cfg.flash_path = NULL;
+    /* System flash: the 2500's flash model, fitted at 0x03000000. The
+     * monitor sizes it by touching 1 MB blocks until a bus error, so bus.c
+     * faults past the fitted size. Default 4 MB; --flash-size selects the
+     * size (and thus the Intel chip), --flash loads an image. */
+    if (!cfg.flash_mb)
+        cfg.flash_mb = 4;
+    if (flash_init(cfg.flash_mb) != 0)
+        return -1;
+    if (cfg.flash_path && flash_load(cfg.flash_path) != 0) {
+        LOGE("machine", "cannot load flash image %s", cfg.flash_path);
+        return -1;
+    }
     if (cfg.cookie_path || cfg.board || cfg.has_serial_number || cfg.save_cookie)
         LOGW("machine", "cookie options ignored: the 4000 has no cookie yet");
     cfg.cookie_path = NULL;

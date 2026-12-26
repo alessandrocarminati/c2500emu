@@ -580,6 +580,33 @@ else
     skip=$((skip + 1))
 fi
 
+# Cisco 4000 system flash: the 2500's flash model is fitted at
+# 0x03000000, so IOS identifies the chip -- no "chip id 0x0 unknown" -- and
+# sizes the bank to the fitted 4 MB (4096K, not the whole 16 MB window:
+# bus.c faults past flash_size() so the sizing probe stops), Read/Write
+# (the chip is known and the VPP bit echoes). Boot the 11.2 image and stop at
+# the flash line. SKIP without ROM or image.
+if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG" ]; then
+    NVF="$TMPDIR_T/c4000-flash-nvram.bin"
+    rm -f "$NVF"
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --c4000-image "$C4000_IMG" \
+        --confreg 0x0141 -n "$NVF" --max-cycles 2500000000 \
+        --until "System flash (Read/Write)" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ] && printf '%s' "$out" |
+       grep -q "4096K bytes of processor board System flash (Read/Write)"; then
+        echo "PASS c4000-flash"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-flash (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-flash (missing $C4000_ROM or $C4000_IMG)"
+    skip=$((skip + 1))
+fi
+
 # AGS board version through a bitfield read: the AGS ROM reads the board
 # version with bfextu on byte 0x02110103 -- the version:2 bitfield of the
 # board status register -- and Musashi issues that as a 32-bit read at an

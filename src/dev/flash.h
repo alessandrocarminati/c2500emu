@@ -16,6 +16,7 @@ int  flash_init(uint32_t size_mb);
 int  flash_load(const char *path);
 long flash_image_need(const char *path);    /* bytes it needs in flash, -1 error */
 uint16_t flash_asic_bits(void);             /* SIMM bits of the Cancun ASIC reg */
+uint32_t flash_size(void);                  /* installed bank size in bytes, 0 if none */
 int  flash_save(const char *path);          /* whole bank */
 bool flash_dirty(void);
 void flash_reset(void);                     /* all chips back to read-array */

@@ -68,6 +68,11 @@ uint8_t flash_peek8(uint32_t off)
     unexpected_handler(__func__);
 }
 
+uint32_t flash_size(void)
+{
+    unexpected_handler(__func__);
+}
+
 bool ags_sysctl_evenpar(void) { unexpected_handler(__func__); }
 void ags_sysctl_parity_error(uint32_t lane_mask)
 {

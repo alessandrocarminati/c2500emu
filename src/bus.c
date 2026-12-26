@@ -206,12 +206,11 @@ static enum region_kind ags_classify(uint32_t a)
  * the shared-memory window 0x06000000-0x06FFFFFF (1 MB, dev/c4000_sysctl.c).
  * Expansion RAM at 0x05000000 is fitted as a second 16 MB bank with --ram 32
  * (R_EXP); absent otherwise -- reads 0, writes discarded, no fault -- so the
- * 32 MB probe concludes "absent", not trap into the monitor. Flash
- * (0x03000000-0x03FFFFFF) is also fitted absent and reads 0 / discards
- * writes, so IOS's flash probe finds no image instead of trapping. The NIM
- * slots (0x08000000 + slot*0x100000) decode only a fitted card's registers;
- * an empty slot, and the gaps inside a fitted one, bus-error, which is how
- * the firmware's slot probe finds an absent card. */
+ * 32 MB probe concludes "absent", not trap into the monitor.
+ * System flash (0x03000000-) reuses the 2500's flash model (see below).
+ * The NIM slots (0x08000000 + slot*0x100000) decode only a fitted card's
+ * registers; an empty slot, and the gaps inside a fitted one, bus-error, which
+ * is how the firmware's slot probe finds an absent card. */
 static enum region_kind c4000_classify(uint32_t a)
 {
     if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
@@ -220,7 +219,11 @@ static enum region_kind c4000_classify(uint32_t a)
     if (a < 0x02110000u) return R_FAULT;
     if (a < 0x02140000u) return R_IO;              /* on-board I/O */
     if (a < 0x03000000u) return R_FAULT;
-    if (a < 0x04000000u) return R_EMPTY_RO;        /* flash: absent, reads 0 */
+    /* System flash: the 2500's flash model, so IOS reads a valid chip
+     * id. R_FLASH within the fitted size; R_FAULT past it, so the monitor's
+     * sizing touch stops at the installed size instead of
+     * concluding the whole 16 MB window is present. */
+    if (a < 0x04000000u) return a - FLASH_BASE < flash_size() ? R_FLASH : R_FAULT;
     if (a < 0x05000000u) return R_FAULT;
     if (exp_ram && a < 0x06000000u) return R_EXP;  /* expansion RAM: fitted (-m 32) */
     if (a < 0x05200000u) return R_EMPTY_RO;        /* expansion RAM: absent */

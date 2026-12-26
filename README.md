@@ -67,6 +67,11 @@ Main memory is selected with `-m MB` and is platform-specific: the 2500 takes
 large images such as 12.1 need in order to boot; the AGS RAM is fixed at
 8 MB and rejects `-m`.
 
+The Cisco 4000 also fits the 2500's system flash at 0x03000000, so IOS
+identifies the chips instead of logging "chip id 0x0 unknown":
+`--flash-size MB` picks the size (default 4 MB on the 4000, 8 on the 2500)
+and `--flash FILE` / `--save-flash` load and save its contents.
+
 The Cisco 4000's Ethernet is a NIM card, fitted with `--nim eim@N,eth=SPEC`
 (N = slot 0-2). `SPEC` is the same backend as `--eth0` (`none`, `tap:NAME` or
 `udp:LPORT:HOST:RPORT`); `eth` is optional and a card fitted without it has no
