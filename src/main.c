@@ -106,6 +106,13 @@ static void usage(FILE *fp)
 "                          emulators at each other). Leased lines only\n"
 "                          (\"isdn leased-line BRI0\"); dialled calls are not\n"
 "                          supported yet\n"
+"      --lines tcp:BASE      2511 only (--board 2511): serve the sixteen async\n"
+"                          lines as raw TCP byte streams on 127.0.0.1, port\n"
+"                          BASE+1..BASE+16 (line N = BASE+N, the numbers IOS\n"
+"                          uses for reverse telnet). One client per line, no\n"
+"                          telnet negotiation; the client raises DSR and CTS,\n"
+"                          and the router drops it when it drops DTR (modem\n"
+"                          inout lines)\n"
 "\n"
 "AGS cards (Multibus cage; --platform ags/csc2..csc4 only):\n"
 "      --card MODEL[@SLOT][,KEY=VALUE]...  fit a Multibus card and configure it\n"
@@ -214,7 +221,7 @@ int main(int argc, char **argv)
            OPT_TOKEN0, OPT_TOKEN1, OPT_BRI0,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
            OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
-           OPT_AUX, OPT_ENV_TCP, OPT_NIM, OPT_C3000 };
+           OPT_AUX, OPT_ENV_TCP, OPT_NIM, OPT_C3000, OPT_LINES };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
@@ -261,6 +268,7 @@ int main(int argc, char **argv)
         { "bri0",          required_argument, 0, OPT_BRI0 },
         { "board",         required_argument, 0, OPT_BOARD },
         { "c3000",         no_argument,       0, OPT_C3000 },
+        { "lines",         required_argument, 0, OPT_LINES },
         { "confreg",       required_argument, 0, OPT_CONFREG },
         { "mac",           required_argument, 0, OPT_MAC },
         { "serial-number", required_argument, 0, OPT_SERIAL_NUMBER },
@@ -508,6 +516,7 @@ int main(int argc, char **argv)
         }
         case OPT_SAVE_COOKIE: cfg.save_cookie = optarg; break;
         case OPT_C3000:       cfg.c3000 = true; break;
+        case OPT_LINES:       cfg.lines = optarg; break;
         case OPT_CONFREG: {
             char *end;
             unsigned long v = strtoul(optarg, &end, 16);   /* hex, like IOS */
@@ -527,6 +536,13 @@ int main(int argc, char **argv)
         case 'h': usage(stdout); return 0;
         default:  usage(stderr); return 1;
         }
+    }
+    /* --lines serves the 2511's async lines: board 2511 only, on
+     * every platform. */
+    if (cfg.lines && cfg.board != 2511) {
+        fprintf(stderr, "--lines: only with --board 2511, whose sixteen async "
+                "lines it serves\n");
+        return 1;
     }
     /* Card options are platform-specific: the 2500's ports are fixed,
      * the AGS declares its Multibus cards explicitly. --platform may appear

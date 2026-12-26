@@ -160,6 +160,14 @@ snapshot keeps its own uptime.
                                     "interface bri0 / no shutdown" and
                                     "isdn leased-line BRI0". Dialled calls
                                     are not supported yet
+    --lines tcp:2000           the 2511's sixteen async lines (--board 2511):
+                                    raw TCP byte streams on 127.0.0.1, port
+                                    BASE+N for line N (1-16) -- the numbers
+                                    IOS uses for reverse telnet. One client
+                                    per line, no telnet negotiation; the
+                                    client raises DSR and CTS, and the router
+                                    drops it when it drops DTR (modem inout
+                                    lines)
 
 Without `--eth0` the port has no cable. Cables can also be plugged,
 swapped or pulled while the router runs: `Ctrl-] d`, then for example

@@ -358,6 +358,9 @@ static int init_c2500_devices(void)
         cd2430_init();
         bus_add_io(cd2430_region());
         bus_add_io(cd2430_lss_region());
+        /* --lines: serve the sixteen lines as raw TCP streams. */
+        if (cfg.lines && lines_open(cfg.lines) != 0)
+            return -1;
     } else {
         static const io_region lss = { .name = "lss", .base = 0x02134000, .size = 0x100,
                                        .absent = true };

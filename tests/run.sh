@@ -1444,9 +1444,10 @@ if [ -z "$QUICK" ]; then
     fi
 fi
 
-# The 2511's sixteen async lines: --board 2511 fits the CD2430 UARTs
-# and IOS counts them ("16 terminal line(s)"). The detect check needs no
-# --lines; SKIP without python3 or the image.
+# The 2511's sixteen async lines: --board 2511 fits the CD2430
+# UARTs and --lines tcp:BASE serves them; IOS counts them ("16 terminal
+# line(s)"), a TCP client gets an EXEC, hangup and reverse telnet work.
+# SKIP without python3 or the image.
 if [ -z "$QUICK" ]; then
     if ! command -v python3 >/dev/null; then
         echo "SKIP c2511-lines (missing python3)"
@@ -1454,7 +1455,8 @@ if [ -z "$QUICK" ]; then
     elif [ ! -e "$IOS2511" ]; then
         echo "SKIP c2511-lines (missing $IOS2511)"
         skip=$((skip + 1))
-    elif python3 -I tests/async_lines.py "$EMU" "$ROM" "$IOS2511" detect >/dev/null 2>&1; then
+    elif python3 -I tests/async_lines.py "$EMU" "$ROM" "$IOS2511" \
+        detect,exec,hangup,reverse >/dev/null 2>&1; then
         echo "PASS c2511-lines"
         pass=$((pass + 1))
     else

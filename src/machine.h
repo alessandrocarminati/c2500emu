@@ -40,6 +40,7 @@ typedef struct machine_config {
     const char *bri;             /* BRI0 backend spec, NULL = none */
     const char *aux;             /* AGS AUX backend spec (tcp:PORT), NULL = none */
     const char *env_tcp;         /* c4000 env control port (tcp:PORT), NULL = none */
+    const char *lines;           /* 2511 async lines backend (tcp:BASE), NULL = none */
     /* Cisco 4000 NIM slots (--nim), c4000 only: the Ethernet backend spec per
      * slot, NULL = empty. Fitted by --nim eim@N,eth=SPEC. */
     const char *nim_eth[C4000_NIM_MAX];
