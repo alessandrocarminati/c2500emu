@@ -80,6 +80,11 @@ static void usage(FILE *fp)
 "                          it idle routers would race ahead of busy ones\n"
 "      --idle-pc ADDR      use this idle loop PC (as found by the automatic search\n"
 "                          or the monitor's \"idle find\") instead of searching\n"
+"      --uptime SECONDS    start as if IOS had been up this long (show version):\n"
+"                          applied once, when IOS runs; needs --uptime-words\n"
+"      --uptime-words CLOCK,WRAPS\n"
+"                          RAM addresses (hex) of IOS's millisecond clock and its\n"
+"                          wrap count; image specific (9.14(5): 610,388)\n"
 "\n"
 "Network:\n"
 "      --serial0 SPEC, --serial1 SPEC   serial backend: none (no cable) or\n"
@@ -191,6 +196,7 @@ int main(int argc, char **argv)
     enum { OPT_SCRAMBLED = 256, OPT_SAVE_NVRAM, OPT_MAX_CYCLES, OPT_UNTIL,
            OPT_WATCHDOG, OPT_TIMER_DIV, OPT_TRACE_START, OPT_FLASH_SIZE, OPT_SAVE_FLASH, OPT_DISASM, OPT_DUMP,
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
+           OPT_UPTIME, OPT_UPTIME_WORDS,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
            OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
@@ -229,6 +235,8 @@ int main(int argc, char **argv)
         { "realtime",      no_argument,       0, OPT_REALTIME },
         { "idle",          required_argument, 0, OPT_IDLE },
         { "idle-pc",       required_argument, 0, OPT_IDLE_PC },
+        { "uptime",        required_argument, 0, OPT_UPTIME },
+        { "uptime-words",  required_argument, 0, OPT_UPTIME_WORDS },
         { "debug",         no_argument,       0, OPT_DEBUG },
         { "eth0",          required_argument, 0, OPT_ETH0 },
         { "eth1",          required_argument, 0, OPT_ETH1 },
@@ -394,6 +402,28 @@ int main(int argc, char **argv)
             break;
         case OPT_TELNET_WAIT: telnet_wait = true; break;
         case OPT_REALTIME:    cfg.realtime = true; break;
+        case OPT_UPTIME: {
+            char *end;
+            unsigned long long v = strtoull(optarg, &end, 10);
+            if (!*optarg || *end) {
+                fprintf(stderr, "--uptime: seconds expected: %s\n", optarg);
+                return 1;
+            }
+            cfg.uptime_s = v;
+            break;
+        }
+        case OPT_UPTIME_WORDS: {                 /* CLOCK,WRAPS in hex */
+            char *end, *end2;
+            unsigned long ck = strtoul(optarg, &end, 16);
+            unsigned long w = *end == ',' ? strtoul(end + 1, &end2, 16) : 0;
+            if (*end != ',' || *end2 || !ck || !w || ck > 0xffffffffUL || w > 0xffffffffUL) {
+                fprintf(stderr, "--uptime-words: CLOCK,WRAPS (hex) expected: %s\n", optarg);
+                return 1;
+            }
+            cfg.uptime_clock = (uint32_t)ck;
+            cfg.uptime_wraps = (uint32_t)w;
+            break;
+        }
         case OPT_IDLE_PC: {                      /* hex, with or without 0x */
             char *end;
             unsigned long v = strtoul(optarg, &end, 16);
@@ -569,6 +599,14 @@ int main(int argc, char **argv)
         }
         if (ags_hw_validate(&cfg.ags) != 0)
             return 1;
+    }
+    if (cfg.uptime_s && !cfg.uptime_clock) {
+        fprintf(stderr, "--uptime needs --uptime-words\n");
+        return 1;
+    }
+    if (cfg.uptime_s && load_state) {
+        fprintf(stderr, "--uptime cannot be used with --load-state: a snapshot keeps its own uptime\n");
+        return 1;
     }
     if (!cfg.rom_path || optind != argc) {
         usage(stderr);

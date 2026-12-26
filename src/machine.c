@@ -518,9 +518,12 @@ static int init_c4000_devices(void)
     return 0;
 }
 
+static bool uptime_pending;          /* --uptime not yet applied (once per run) */
+
 int machine_init(const machine_config *c)
 {
     cfg = *c;
+    uptime_pending = cfg.uptime_s && cfg.uptime_clock && cfg.uptime_wraps;
     /* RAM size is platform-specific: the 2500 takes 4/8/16 MB; the AGS is
      * fixed at 8 MB (its ROM sizes RAM by bus-errors above the installed
      * size, and main rejects -m for it); the 4000 takes 8/16 MB of main RAM
@@ -788,6 +791,44 @@ static const char *eol(void) { return console_is_raw() ? "\r\n" : "\n"; }
 
 #define RUNNING ((enum stop_reason)-1)
 
+/* --uptime: IOS keeps a 32-bit millisecond clock and counts its wraps (49.7
+ * days each); "show version" adds the two. Applied once, as soon as the CPU
+ * runs from flash (IOS, not the boot ROM) and the clock has passed 5 s: the
+ * whole wraps go into the count, the rest is added to the clock in ONE jump.
+ * Every timer already scheduled sees the jump as elapsed time, and IOS
+ * compares timers by signed difference, so the jump stays below 2^31 ms
+ * (24.8 days) with a margin. A longer rest is cut to that: the uptime shown
+ * is then up to 25 days short. (Two smaller jumps do not work: a timer not
+ * re-armed in between ends up 2^31 ms "in the future" and stalls; seen on
+ * DECnet routing updates.) */
+static void uptime_apply(void)
+{
+    uint32_t pc;
+    cpu_get_reg_by_name("pc", &pc);
+    if ((pc & 0xff000000u) != 0x03000000u)
+        return;
+    bus_fault f = { 0 };
+    uint32_t ms = bus_read(cfg.uptime_clock, 4, &f);
+    if (f.faulted || ms < 5000)
+        return;
+    uptime_pending = false;
+    uint64_t total = cfg.uptime_s * 1000u;
+    uint32_t wraps = (uint32_t)(total >> 32);
+    uint32_t add = (uint32_t)(total & 0xffffffffu);
+    const uint32_t max_add = 0x7fffffffu - 3600u * 1000u;
+    bool cut = add > max_add;
+    if (cut)
+        add = max_add;
+    bus_write(cfg.uptime_clock, 4, ms + add, &f);
+    bus_write(cfg.uptime_wraps, 4, wraps, &f);
+    if (f.faulted)
+        LOGE("machine", "--uptime: bus error at %08x/%08x", cfg.uptime_clock, cfg.uptime_wraps);
+    else
+        LOGI("machine", "--uptime %llu s: wraps %08x = %u, clock %08x +%u ms%s",
+             (unsigned long long)cfg.uptime_s, cfg.uptime_wraps, wraps, cfg.uptime_clock, add,
+             cut ? " (cut to one safe jump: shown up to 25 days short)" : "");
+}
+
 /* Run the CPU for up to `cycles`, then bring the devices up to date. */
 static enum stop_reason run_slice(int cycles, bool poll_host)
 {
@@ -813,6 +854,8 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
 
     if (timer_advance())
         machine_reset();
+    if (uptime_pending)
+        uptime_apply();
     if (cfg.platform == PLATFORM_C2500) {
         duart_advance(advanced);
         lance_step();

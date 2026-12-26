@@ -11,6 +11,8 @@ COOKIE=software/NVRAM.cookie.bin
 # ios12.1.18 aliases referred to.
 IOS103=software/2500/os/c2500-i-l.103-9.bin
 IOS121=software/2500/os/c2500-i-lx.121-18.bin
+# The 9.14(5) image for the --uptime test: its clock words are 610,388.
+IOS914=software/2500/igs-bfpx.914-5
 # An 11.2 image for the --board model tests: it lists the Token Ring
 # and ISDN BRI interfaces the board cookie advertises.
 IOS112=software/2500/os/c2500-i-l.112-8.bin
@@ -1275,6 +1277,23 @@ if [ -z "$QUICK" ]; then
         pass=$((pass + 1))
     else
         echo "FAIL nvram-persist (run tests/nvrampersist.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+fi
+
+# --uptime: a 2500 starts as if IOS had been up that long
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP uptime (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS914" ]; then
+        echo "SKIP uptime (missing $IOS914)"
+        skip=$((skip + 1))
+    elif python3 -I tests/uptime.py "$EMU" "$ROM" "$IOS914" >/dev/null 2>&1; then
+        echo "PASS uptime"
+        pass=$((pass + 1))
+    else
+        echo "FAIL uptime (run tests/uptime.py by hand for details)"
         fail=$((fail + 1))
     fi
 fi

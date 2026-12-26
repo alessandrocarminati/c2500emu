@@ -130,6 +130,16 @@ checked before use). In the monitor (`Ctrl-] d`):
 `idle find` also works with skipping off: run it while the router sits at
 a prompt, and note the PC for later runs of that image.
 
+`--uptime SECONDS --uptime-words CLOCK,WRAPS` makes the router start as if
+IOS had been up that long: `show version` reports that uptime. The jump is
+applied once, as soon as IOS runs from flash. The two words are the RAM
+addresses where the image keeps its 32-bit millisecond clock and its
+clock-wrap count, and they are image specific (IOS 9.14(5):
+`--uptime-words 610,388`). The jump is kept below the range scheduled
+timers tolerate, so for very long uptimes the shown uptime can be up to
+about 25 days short. It cannot be combined with `--load-state`: a
+snapshot keeps its own uptime.
+
 ## Networking
 
     --eth0 tap:tap0                 Linux TAP device (create it once with

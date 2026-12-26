@@ -28,6 +28,11 @@ typedef struct machine_config {
     bool        realtime;        /* throttle to wall-clock speed */
     int         idle;            /* skip IOS idle time: 1 on, 0 off, -1 = with realtime */
     uint32_t    idle_pc;         /* known idle loop PC, 0 = find it */
+    /* Starting uptime (--uptime): once IOS runs, its millisecond clock is
+     * advanced and its clock-wrap count set, as if it had been up this long.
+     * The two RAM words are IOS-version specific (--uptime-words). */
+    uint64_t    uptime_s;
+    uint32_t    uptime_clock, uptime_wraps;
     uint32_t    timer_cycles_per_tick;
     const char *eth[2];          /* network backend specs, NULL = none */
     const char *serial[2];       /* serial backend specs, NULL = no cable */
