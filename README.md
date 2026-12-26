@@ -82,7 +82,9 @@ cable. IOS then lists an Ethernet interface:
                --nim eim@0,eth=udp:5001:127.0.0.1:4000 --confreg 0x0141
 
 Only the single-port Ethernet card (EIM) is modelled; empty slots bus-error, as
-on the real backplane.
+on the real backplane. The EIM's Ethernet address comes from the board cookie
+and defaults to `00:00:0c:00:00:01`; give two 4000s on one link different
+`--mac ADDR` values so they do not collide.
 
 The 4000's environmental controls are exposed two ways: the monitor command
 `env temp [normal|hot]` sets the overtemperature status bit, and

@@ -666,6 +666,36 @@ else
     skip=$((skip + 1))
 fi
 
+# Cisco 4000 Ethernet end-to-end: two c4000 routers with an EIM each,
+# joined EIM-to-EIM over a direct UDP link (no udpswitch). Each boots the 11.2
+# image from a fresh NVRAM with confreg 0x0141, a distinct --mac (the board
+# cookie's Ethernet address, so the two do not collide), declines the setup
+# dialog over its telnet console, configures Ethernet0 and pings the peer; the
+# test passes when both ping both ways at 80 percent or better (the first probe
+# is lost to ARP). Slow -- two full IOS boots -- so a long timeout. SKIP
+# without the ROM or the image, or python3.
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP c4000-etherpair (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$C4000_ROM" ] || [ ! -e "$C4000_IMG" ]; then
+        echo "SKIP c4000-etherpair (missing $C4000_ROM or $C4000_IMG)"
+        skip=$((skip + 1))
+    else
+        out=$(timeout -k 10s 1100s python3 tests/c4000_etherpair.py \
+            "$EMU" "$C4000_ROM" "$C4000_IMG" 2>&1)
+        rc=$?
+        if [ $rc -eq 0 ]; then
+            echo "PASS c4000-etherpair"
+            pass=$((pass + 1))
+        else
+            echo "FAIL c4000-etherpair (exit $rc); last output:"
+            printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+            fail=$((fail + 1))
+        fi
+    fi
+fi
+
 # AGS board version through a bitfield read: the AGS ROM reads the board
 # version with bfextu on byte 0x02110103 -- the version:2 bitfield of the
 # board status register -- and Musashi issues that as a 32-bit read at an

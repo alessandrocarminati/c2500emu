@@ -12,6 +12,9 @@ const io_region *c4000_ctl_region(void);      /* 0x02110000, 32-bit RW */
 const io_region *c4000_status_region(void);   /* 0x02110100, 32-bit RW */
 const io_region *c4000_shmem_region(void);    /* 0x06000000, 1 MB window */
 const io_region *c4000_cookie_region(void);   /* 0x02110040, read-only */
+/* --mac: program the cookie's Ethernet address (bytes 2-7) before boot,
+ * so two 4000s on one link differ; the rest of the cookie stays fixed. */
+void c4000_cookie_set_mac(const uint8_t mac[6]);
 void c4000_sysctl_info(FILE *fp);
 
 /* LANCE DMA: the 4000's Ethernet DMAs frames through the shared-memory

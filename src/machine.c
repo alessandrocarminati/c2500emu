@@ -492,6 +492,8 @@ static int init_c4000_devices(void)
         nvram_set_confreg((uint16_t)cfg.confreg);
 
     c4000_sysctl_reset();
+    if (cfg.has_mac)
+        c4000_cookie_set_mac(cfg.mac);   /* --mac: the board cookie's Ethernet address */
     timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
     duart_init(CPU_HZ);
 

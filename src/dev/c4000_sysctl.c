@@ -242,10 +242,13 @@ void c4000_shmem_dma_write8(uint32_t off, uint8_t v)
 
 /* The board cookie. The monitor's get-cookie call is not supported (it
  * returns -1), so IOS reads the cookie straight out of memory at
- * 0x02110040. Read-only: vendor Cisco, a
- * fixed MAC and a fixed BCD serial. The fields IOS uses are vendor (1), the
- * Ethernet address (2-7) and the serial (16-19); the rest stays zero. */
-static const uint8_t cookie[32] = {
+ * 0x02110040. Read-only to IOS: vendor Cisco, the Ethernet address and a
+ * BCD serial. The fields IOS uses are vendor (1), the
+ * Ethernet address (2-7) and the serial (16-19); the rest stays
+ * zero. The Ethernet address defaults to 00:00:0c:00:00:01 and --mac overrides
+ * it at init (c4000_cookie_set_mac), so two 4000s on one link can have
+ * different addresses; the rest of the cookie stays fixed. */
+static uint8_t cookie[32] = {
     [1]  = 0x01,                                  /* vendor: Cisco */
     [2]  = 0x00, [3] = 0x00, [4] = 0x0c,          /* Ethernet address: */
     [5]  = 0x00, [6] = 0x00, [7] = 0x01,          /*   00:00:0c:00:00:01 */
@@ -283,6 +286,15 @@ const io_region *c4000_ctl_region(void)    { return &ctl_region; }
 const io_region *c4000_status_region(void) { return &status_region; }
 const io_region *c4000_shmem_region(void)  { return &shmem_region; }
 const io_region *c4000_cookie_region(void) { return &cookie_region; }
+
+/* --mac: program the board cookie's Ethernet address (bytes 2-7)
+ * before boot, so two 4000s on one link differ. The cookie is
+ * fixed hardware otherwise, and IOS reads it read-only. */
+void c4000_cookie_set_mac(const uint8_t mac[6])
+{
+    for (int i = 0; i < 6; i++)
+        cookie[2 + i] = mac[i];
+}
 
 void c4000_sysctl_reset(void)
 {

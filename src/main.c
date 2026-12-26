@@ -508,10 +508,10 @@ int main(int argc, char **argv)
          * ports; its Ethernet NIMs are fitted with --nim. RAM defaults
          * to 16 MB: the monitor's sizing probe assumes it. */
         if (n_card_sels || cfg.eth[0] || cfg.eth[1] || cfg.serial[0] ||
-            cfg.serial[1] || cfg.aux || cfg.has_mac) {
+            cfg.serial[1] || cfg.aux) {
             fprintf(stderr, "the 4000 has no Multibus cage or 2500-style fixed "
                     "ports: fit Ethernet with --nim eim@N,eth=SPEC; --card/"
-                    "--eth0/--eth1/--serial0/--serial1/--aux/--mac do not apply\n");
+                    "--eth0/--eth1/--serial0/--serial1/--aux do not apply\n");
             return 1;
         }
         /* Cards that name a slot (@) are fitted first, in command-line order,
