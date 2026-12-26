@@ -58,6 +58,14 @@ static uint64_t (*now)(void);
 static uint64_t t_blc, t_wc;  /* in CPU cycles */
 static FILE    *file;
 static const char *file_path;
+/* The 4000's NVRAM driver stores configuration bytes with plain stores and
+ * reads them back without polling for write completion (sys/src-68-c4000/
+ * xx_nv.c), so the X28C256 write-cycle model below would return the
+ * data-polling status of a byte the firmware has just written.  With
+ * immediate mode (4000 only) a write lands in the array and the file at once
+ * and a read always returns stored data.  A fixed property of the platform,
+ * not device state: kept out of the snapshotted struct e. */
+static bool immediate;
 
 static void persist(uint32_t off, uint32_t len)
 {
@@ -99,6 +107,8 @@ static void advance(uint64_t t)
 static uint8_t nv_read8(void *o, uint32_t off)
 {
     (void)o;
+    if (immediate)                  /* no write cycle: stored data is final */
+        return e.mem[off];
     uint64_t t = now();
     advance(t);
     if (e.st == LOADING)          /* a read ends the byte-load window */
@@ -113,6 +123,11 @@ static uint8_t nv_read8(void *o, uint32_t off)
 static void nv_write8(void *o, uint32_t off, uint8_t v)
 {
     (void)o;
+    if (immediate) {                /* no page buffer, no write cycle */
+        e.mem[off] = v;
+        persist(off, 1);
+        return;
+    }
     uint64_t t = now();
     advance(t);
     if (e.st == PROGRAMMING) {
@@ -164,6 +179,10 @@ void nvram_init(uint64_t (*clock)(void), uint32_t cpu_hz)
     t_blc = cpu_hz / 10000;               /* 100 us */
     t_wc = cpu_hz / 200;                  /* 5 ms */
 }
+
+/* Make writes take effect immediately (see the comment on `immediate`).  The
+ * 2500 keeps the polled X28C256 model; only the 4000 calls this. */
+void nvram_set_immediate(void) { immediate = true; }
 
 const io_region *nvram_region(void) { return &region; }
 

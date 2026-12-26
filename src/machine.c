@@ -435,6 +435,7 @@ static int init_c4000_devices(void)
         LOGW("machine", "--card ignored: the 4000 has no Multibus cage");
 
     nvram_init(machine_cycles, CPU_HZ);
+    nvram_set_immediate();   /* the 4000's NVRAM driver does not poll */
     if (!cfg.nvram_path)
         LOGI("machine", "no --nvram: the configuration EEPROM is not backed by a file, "
              "changes are lost on exit");

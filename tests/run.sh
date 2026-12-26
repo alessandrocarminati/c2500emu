@@ -485,6 +485,37 @@ else
     skip=$((skip + 1))
 fi
 
+# Cisco 4000 IOS 12.1 normal boot (confreg 0x2102, -m 32): the 4000's NVRAM
+# driver stores configuration bytes and reads them back without polling for
+# write completion, so the X28C256 write-cycle model would hand IOS the
+# data-polling status of the header it just wrote and the boot crashed
+# in a bcopy. With immediate NVRAM writes (c4000 only) the 12.1 image
+# decompresses and normal-boots to "Press RETURN to get started!". (The setup
+# dialog itself needs the no-config bit 0x40, which the 0x2102 normal-boot
+# path -- the one that crashed -- does not set; the 11.2 test above uses 0x0141
+# to reach it.) The image needs -m 32 and its self-decompression alone exceeds
+# 2B cycles, hence the large budget. SKIP without ROM or image.
+C4000_IMG121=software/4000/c4000-js56i-mz.121-9.bin
+if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG121" ]; then
+    NVF="$TMPDIR_T/c4000-ios-121-nvram.bin"
+    rm -f "$NVF"
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --c4000-image "$C4000_IMG121" \
+        --confreg 0x2102 -m 32 -n "$NVF" --max-cycles 16000000000 \
+        --until "Press RETURN to get started!" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "PASS c4000-ios-121-boot"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-ios-121-boot (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-ios-121-boot (missing $C4000_ROM or $C4000_IMG121)"
+    skip=$((skip + 1))
+fi
+
 # Cisco 4000 32 MB (-m 32): main RAM plus the 16 MB expansion bank at
 # 0x05000000 (rev-2 hardware). The monitor's sizing probe writes and reads
 # the expansion window and must report 0x2000000 bytes;

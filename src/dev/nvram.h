@@ -9,6 +9,9 @@
 
 /* clock: current CPU cycle, for the chip's write timing */
 void nvram_init(uint64_t (*clock)(void), uint32_t cpu_hz);
+/* Make writes take effect immediately (no X28C256 write-cycle simulation).
+ * The 4000's NVRAM driver does not poll for write completion; the 2500 does. */
+void nvram_set_immediate(void);
 /* Back the chip with FILE (created erased if missing). Completed write
  * cycles go to the file at once unless readonly. 0 on success. */
 int  nvram_open(const char *path, bool readonly);
