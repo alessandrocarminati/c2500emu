@@ -64,6 +64,9 @@ static void usage(FILE *fp)
 "      --board MODEL       2500 board model, sets the cookie interface set:\n"
 "                          2501 1E2T, 2502 1R2T, 2503 1E2T1B, 2504 1R2T1B,\n"
 "                          2513 1R2T1E, 2514 2E2T, 2515 2R2T\n"
+"      --c3000             the board is a Cisco 3000 (cookie processor byte 5);\n"
+"                          combine with --board 2501 to 2504 to choose the\n"
+"                          interfaces\n"
 "      --mac ADDR          Ethernet MAC (0000.0c38.897e or 00:00:0c:38:89:7e).\n"
 "                          2500: Ethernet0 (IOS gives Ethernet1 the next);\n"
 "                          c4000: the board cookie's address for its EIM\n"
@@ -210,7 +213,7 @@ int main(int argc, char **argv)
            OPT_TOKEN0, OPT_TOKEN1, OPT_BRI0,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
            OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
-           OPT_AUX, OPT_ENV_TCP, OPT_NIM };
+           OPT_AUX, OPT_ENV_TCP, OPT_NIM, OPT_C3000 };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
@@ -256,6 +259,7 @@ int main(int argc, char **argv)
         { "token1",        required_argument, 0, OPT_TOKEN1 },
         { "bri0",          required_argument, 0, OPT_BRI0 },
         { "board",         required_argument, 0, OPT_BOARD },
+        { "c3000",         no_argument,       0, OPT_C3000 },
         { "confreg",       required_argument, 0, OPT_CONFREG },
         { "mac",           required_argument, 0, OPT_MAC },
         { "serial-number", required_argument, 0, OPT_SERIAL_NUMBER },
@@ -502,6 +506,7 @@ int main(int argc, char **argv)
             break;
         }
         case OPT_SAVE_COOKIE: cfg.save_cookie = optarg; break;
+        case OPT_C3000:       cfg.c3000 = true; break;
         case OPT_CONFREG: {
             char *end;
             unsigned long v = strtoul(optarg, &end, 16);   /* hex, like IOS */
@@ -549,10 +554,20 @@ int main(int argc, char **argv)
                     "(--eth0/--eth1)\n");
             return 1;
         }
+        if (cfg.c3000 && (cfg.board == 2513 || cfg.board == 2514 ||
+                          cfg.board == 2515)) {
+            fprintf(stderr, "--c3000 does not apply to --board 2513/2514/2515: "
+                    "use --board 2501 to 2504 to choose the interfaces\n");
+            return 1;
+        }
     } else if (cfg.platform == PLATFORM_C4000) {
         /* The 4000 has no Multibus cage and no 2500-style fixed Ethernet/serial
          * ports; its Ethernet NIMs are fitted with --nim. RAM defaults
          * to 16 MB: the monitor's sizing probe assumes it. */
+        if (cfg.c3000) {
+            fprintf(stderr, "--c3000 is 2500-only: the 4000 is its own board\n");
+            return 1;
+        }
         if (n_card_sels || cfg.eth[0] || cfg.eth[1] || cfg.serial[0] ||
             cfg.serial[1] || cfg.token[0] || cfg.token[1] || cfg.bri ||
             cfg.aux) {
@@ -598,6 +613,10 @@ int main(int argc, char **argv)
         }
         if (cfg.has_mac) {
             fprintf(stderr, "--mac on the AGS: use --card csc-e@N,mac=ADDR\n");
+            return 1;
+        }
+        if (cfg.c3000) {
+            fprintf(stderr, "--c3000 is 2500-only: the AGS is its own board\n");
             return 1;
         }
         /* Cards that name a slot (@) are fitted first, in command-line order,

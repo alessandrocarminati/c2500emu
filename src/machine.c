@@ -251,6 +251,8 @@ static int init_c2500_devices(void)
     /* processor field: Cancun = 6 */
     if (cfg.board)
         cookie_set_board(machine_board_type(cfg.board), 6);
+    if (cfg.c3000)
+        cookie_set_byte(8, 5);   /* the Cisco 3000's processor byte */
     if (cfg.has_mac)
         cookie_set_mac(cfg.mac);
     if (cfg.has_serial_number)
@@ -286,7 +288,9 @@ static int init_c2500_devices(void)
     bus_add_io(nvram_region());
     bus_add_io(sysctl_region());
     bus_add_io(cookie_region());
-    bus_add_io(timer_region());
+    /* The 3000 programs a byte-wide 8254 at 0x02120000; the AGS region is
+     * exactly that, the 2500's word registers are not. */
+    bus_add_io(cfg.c3000 ? ags_timer_region() : timer_region());
     bus_add_io(duart_region());
     bus_add_io(lance_region(0));
     bus_add_io(lance_region(1));
@@ -581,11 +585,13 @@ int machine_init(const machine_config *c)
     bus_set_platform(cfg.platform);
     /* With a full 16 MB the 2500 ROM looks for separate 2 MB I/O memory at
      * 0x04000000 (the 2500's 18 MB maximum); smaller sizes carve I/O memory
-     * out of main memory, and the ROM expects a bus error there. The AGS has
+     * out of main memory, and the ROM expects a bus error there. A Cisco 3000
+     * always has the separate 2 MB, whatever the RAM size. The AGS has
      * no separate I/O memory, and its RAM does not alias: everything at or
      * above the installed size bus-errors, which is how the ROM sizes it. */
     bus_init(MB(cfg.ram_mb),
-             cfg.platform == PLATFORM_C2500 && cfg.ram_mb == 16 ? MB(2) : 0);
+             (cfg.platform == PLATFORM_C2500 &&
+              (cfg.ram_mb == 16 || cfg.c3000)) ? MB(2) : 0);
     if (cfg.platform == PLATFORM_AGS)
         bus_set_ram_limit(MB(cfg.ram_mb));
 

@@ -46,6 +46,7 @@ typedef struct machine_config {
     /* Cookie (board identity). Without cookie_path the cookie starts zeroed
      * and is built from these; with it, the ones given override the file. */
     int         board;           /* 0 = not given, else a --board model (2501..2515) */
+    bool        c3000;           /* --c3000: the board is a Cisco 3000 (cookie processor byte 5) */
     bool        has_mac;
     uint8_t     mac[6];          /* Ethernet0; IOS derives Ethernet1 as +1 */
     bool        has_serial_number;

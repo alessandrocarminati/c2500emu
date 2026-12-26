@@ -351,6 +351,8 @@ fields:
     --board MODEL           2500 board model (interface set + processor):
                             2501 1E2T, 2502 1R2T, 2503 1E2T1B, 2504 1R2T1B,
                             2513 1R2T1E, 2514 2E2T, 2515 2R2T
+    --c3000                 the board is a Cisco 3000 (processor byte 5);
+                            combine with --board 2501 to 2504
     --mac 0000.0c38.897e    Ethernet0 MAC; IOS gives Ethernet1 the next one
     --serial-number N       up to 8 digits
     --save-cookie FILE      write the resulting 32-byte image
@@ -370,6 +372,13 @@ serial, 2515 is 2 Token Ring + 2 serial. The Token Ring (TMS380) and the BRI
 (MC68302) are emulated -- `--token0`/`--token1` and `--bri0` (see
 Networking). The BRI works as a leased line (`isdn leased-line BRI0`); dialled
 calls are not supported yet.
+
+`--c3000` makes the board a Cisco 3000: the cookie's processor byte is 5
+instead of the 2500's 6, the ROM prints "3000 processor with", programs the
+byte-wide 8254 at 0x02120000 and expects the separate 2 MB I/O memory at
+0x04000000 whatever the RAM size. Combine it with `--board` 2501 to 2504 to
+choose the interfaces (2513/2514/2515 are refused). Booting IOS from flash
+does not work yet.
 
 The cookie shipped in `IOS/` says "2 Ethernet" (type `0x02`), a board
 **without serial ports**: IOS lists no Serial interfaces and rejects
