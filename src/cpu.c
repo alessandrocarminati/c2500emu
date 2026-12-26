@@ -345,7 +345,14 @@ void cpu_reset(void)
     dev_fault_pending = false;
     cacr = 0;
     icache_flush();
+    /* musashi reads the reset vectors from address 0/4 through the bus. On
+     * the real machine they come from the boot EPROM, not from parity-
+     * checked RAM, and a warm reset leaves the previous boot's vector table
+     * there with the opposite parity bits: keep the c4000 parity
+     * model out of the way for these two reads. */
+    bus_set_parity_bypass(true);
     m68k_pulse_reset();   /* loads SSP/PC from address 0 */
+    bus_set_parity_bypass(false);
 }
 
 int cpu_run(int cycles)

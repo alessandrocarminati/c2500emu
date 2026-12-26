@@ -84,6 +84,14 @@ void     bus_set_ags_image(uint8_t *data, uint32_t size, uint32_t base);   /* PR
 
 void bus_add_io(const io_region *r);
 
+/* Musashi's reset reads the vectors from address 0/4 through the bus; the
+ * real machine fetches them from the boot EPROM, not from parity-checked
+ * RAM, and after a warm reset that RAM holds the previous boot's vector
+ * table with the opposite parity bits -- checking them would latch PERR
+ * lanes before the monitor's reset check. cpu_reset() raises this around
+ * the reset fetch so the c4000 parity model stays out of the way. */
+void bus_set_parity_bypass(bool on);
+
 /* Guest accesses (may have side effects on devices). size = 1, 2 or 4. */
 uint32_t bus_read(uint32_t addr, int size, bus_fault *f);
 void     bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f);

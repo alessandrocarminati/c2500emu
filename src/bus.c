@@ -255,6 +255,13 @@ static uint32_t ram_parity_check(uint32_t addr, int size)
     return bad;
 }
 
+/* Musashi's reset reads the vectors from address 0/4; on the real machine
+ * they come from the boot EPROM, not from parity-checked RAM, so cpu_reset()
+ * raises this around the fetch. */
+static bool parity_bypass;
+
+void bus_set_parity_bypass(bool on) { parity_bypass = on; }
+
 /* Failing byte lanes of the longword containing addr. The 4000
  * checks all four bytes of the longword on any read -- the monitor's read
  * subtests expect all four lanes (0x0f) even for a byte read -- so a narrow
@@ -263,6 +270,8 @@ static uint32_t ram_parity_check(uint32_t addr, int size)
  * the control register's bit 31. */
 static uint32_t c4000_ram_parity_check(uint32_t addr)
 {
+    if (parity_bypass)
+        return 0;
     bool even = c4000_sysctl_evenpar();
     uint32_t base = addr & ~3u;
     uint32_t bad = 0;

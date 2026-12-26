@@ -389,6 +389,36 @@ else
     skip=$((skip + 1))
 fi
 
+# Cisco 4000 warm reset: a watchdog reset keeps RAM and the parity
+# bits -- odd after the first boot's writes -- but CONTROL resets to even,
+# and musashi's reset vector fetch reads address 0/4 from that RAM. The
+# fetch must bypass the parity model (the real machine fetches vectors from
+# the boot EPROM), or the stale odd bits latch PERR lanes and the second
+# boot fails the reset check (error 3). Trigger the reset by reloading
+# counter 0 (watchdog, 4 ticks) at the lights loop, which the first boot
+# reaches after the shared-memory test aborts; the second boot must then
+# pass the reset check and the main-memory parity test as well, printing
+# the shared-memory failure a second time.
+if [ -e "$C4000_ROM" ]; then
+    out=$(printf 'b 01001292\nc\npoke 02120000 04 b\npoke 02120000 00 b\nc\n' |
+        $EMU --platform c4000 --watchdog -d -r "$C4000_ROM" \
+            --max-cycles 250000000 2>&1)
+    rc=$?
+    n_shmem=$(printf '%s\n' "$out" | grep -c "failed shared memory parity test")
+    n_main=$(printf '%s\n' "$out" | grep -c "failed main memory parity test")
+    if [ $rc -eq 0 ] && [ "$n_shmem" -eq 2 ] && [ "$n_main" -eq 0 ]; then
+        echo "PASS c4000-warm-reset"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-warm-reset (exit $rc, shmem msgs $n_shmem, main msgs $n_main); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-warm-reset (missing $C4000_ROM)"
+    skip=$((skip + 1))
+fi
+
 # AGS board version through a bitfield read: the AGS ROM reads the board
 # version with bfextu on byte 0x02110103 -- the version:2 bitfield of the
 # board status register -- and Musashi issues that as a 32-bit read at an
