@@ -99,7 +99,12 @@ static uint8_t *c4000_build_block(const uint8_t *file, uint32_t file_size,
     put_be(blk + 0x04, 0x00012000u, 4);       /* relocation header: load address */
     put_be(blk + 0x20, 0xABCD, 2);            /* cdata: magic */
     put_be(blk + 0x22, 1, 2);                 /* cdata: one load structure */
-    put_be(blk + 0x24, 0, 2);                 /* cdata checksum: fabricated, no checksum */
+    /* cdata checksum: the monitor's sum over the file: rotate
+     * right, add the byte, mod 2^16. */
+    uint32_t sum = 0;
+    for (uint32_t i = 0; i < file_size; i++)
+        sum = (((sum >> 1) | ((sum & 1) << 15)) + file[i]) & 0xFFFF;
+    put_be(blk + 0x24, sum, 2);
     put_be(blk + 0x26, base + hdr, 4);        /* cload: the file's EPROM address */
     put_be(blk + 0x2A, file_size, 4);         /* cload: length */
     memcpy(blk + hdr, file, file_size);

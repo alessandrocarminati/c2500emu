@@ -450,15 +450,18 @@ fi
 # it to the image's load address. The monitor then prints the image's F3
 # text/data/bss sizes, read from the file header, and the stub starts.
 # confreg 0x0101 selects "boot default system software". The expected sizes
-# are the ones in the header of software/4000/c4000-i-mz.112-9.2. SKIP
-# when the ROM or the image is missing.
+# are the ones in the header of software/4000/c4000-i-mz.112-9.2. The
+# block's cdata checksum is the monitor's sum over the file, so boot no
+# longer prints "Checksum mismatch: calculated ..., stored 0x0"; PASS also
+# requires that message to be absent. SKIP when the ROM or the image is
+# missing.
 C4000_IMG=software/4000/c4000-i-mz.112-9.2
 if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG" ]; then
     out=$($EMU --platform c4000 -q -r "$C4000_ROM" --c4000-image "$C4000_IMG" \
         --confreg 0x0101 --max-cycles 750000000 \
         --until "F3: 8852+2011034+165008 at 0x12000" </dev/null 2>&1)
     rc=$?
-    if [ $rc -eq 0 ]; then
+    if [ $rc -eq 0 ] && ! printf '%s' "$out" | grep -q "Checksum mismatch"; then
         echo "PASS c4000-image-load"
         pass=$((pass + 1))
     else
