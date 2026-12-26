@@ -324,6 +324,12 @@ void cpu_init(void)
         default:       cpu_type = M68K_CPU_TYPE_68020;  break;   /* csc2/csc3 */
         }
         name = ags_names[v];
+    } else if (machine_platform() == PLATFORM_C4000) {
+        /* Cisco 4000: a 40 MHz 68030. The
+         * monitor uses the cache but never the MMU, so Musashi's
+         * MMU stays off and addressing is linear. */
+        cpu_type = M68K_CPU_TYPE_68030;
+        name = "68030 (4000)";
     } else {
         cpu_type = M68K_CPU_TYPE_68EC030;
         name = "68EC030 (2500)";

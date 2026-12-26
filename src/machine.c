@@ -25,6 +25,7 @@
 #include "dev/ags_nvram.h"
 #include "dev/ags_csce.h"
 #include "dev/ags_mci.h"
+#include "dev/c4000_sysctl.h"
 #include "dev/scc.h"
 #include "host/auxline.h"
 #include "host/console.h"
@@ -95,6 +96,10 @@ void machine_reset_devices(void)
         lance_reset();
         hd64570_reset();
         flash_reset();
+    } else if (cfg.platform == PLATFORM_C4000) {
+        c4000_sysctl_reset();
+        timer_reset();
+        duart_reset();
     } else {
         ags_sysctl_reset();
         ags_csce_reset();
@@ -368,6 +373,55 @@ static int init_ags_devices(void)
     return 0;
 }
 
+/* Cisco 4000: the on-board devices are the real ones -- control and
+ * shared-memory/status registers, the 8254 timer (the AGS model: 0x02120000 +
+ * TCONTROL 0x02120040) and the DUART console on channel A. There is no
+ * Multibus cage, no flash and no cookie yet.
+ * RAM defaults to 16 MB: the monitor's sizing probe assumes it. */
+static int init_c4000_devices(void)
+{
+    if (cfg.ags_image)
+        LOGW("machine", "--ags-image ignored: the 4000 has no PROM1 system image");
+    if (cfg.flash_path || cfg.save_flash)
+        LOGW("machine", "--flash/--save-flash ignored: the 4000 has no flash");
+    cfg.flash_path = NULL;
+    if (cfg.cookie_path || cfg.board || cfg.has_serial_number || cfg.save_cookie)
+        LOGW("machine", "cookie options ignored: the 4000 has no cookie yet");
+    cfg.cookie_path = NULL;
+    cfg.save_cookie = NULL;
+    if (cfg.ags.n_cards)
+        LOGW("machine", "--card ignored: the 4000 has no Multibus cage");
+    if (cfg.ram_mb != 16)
+        LOGW("machine", "the 4000 monitor sizes for 16 MB of RAM; --ram %u may not boot it",
+             cfg.ram_mb);
+
+    nvram_init(machine_cycles, CPU_HZ);
+    if (!cfg.nvram_path)
+        LOGI("machine", "no --nvram: the configuration EEPROM is not backed by a file, "
+             "changes are lost on exit");
+    else if (nvram_open(cfg.nvram_path, cfg.nvram_readonly) != 0) {
+        LOGE("machine", "cannot open NVRAM image %s", cfg.nvram_path);
+        return -1;
+    }
+    if (cfg.confreg >= 0)
+        nvram_set_confreg((uint16_t)cfg.confreg);
+
+    c4000_sysctl_reset();
+    timer_init(cfg.timer_cycles_per_tick, cfg.watchdog_reset, machine_cycles);
+    duart_init(CPU_HZ);
+
+    bus_add_io(c4000_ctl_region());
+    bus_add_io(c4000_status_region());
+    bus_add_io(c4000_shmem_region());
+    bus_add_io(nvram_region());
+    bus_add_io(ags_timer_region());
+    bus_add_io(duart_region());
+
+    LOGI("machine", "Cisco 4000: control/status registers, 1 MB shmem window, "
+         "8254 timer, DUART console (channel A)");
+    return 0;
+}
+
 int machine_init(const machine_config *c)
 {
     cfg = *c;
@@ -412,6 +466,9 @@ int machine_init(const machine_config *c)
 
     if (cfg.platform == PLATFORM_C2500) {
         if (init_c2500_devices() != 0)
+            return -1;
+    } else if (cfg.platform == PLATFORM_C4000) {
+        if (init_c4000_devices() != 0)
             return -1;
     } else {
         if (init_ags_devices() != 0)
@@ -570,7 +627,8 @@ static uint64_t idle_skip(void)
 {
     if (intc_level() != 0)
         return 0;
-    if (cfg.platform == PLATFORM_C2500 && (nvram_busy() || duart_timed_event()))
+    if ((cfg.platform == PLATFORM_C2500 || cfg.platform == PLATFORM_C4000) &&
+        (nvram_busy() || duart_timed_event()))
         return 0;
     uint64_t n = timer_cycles_to_event();
     if (n == UINT64_MAX || n == 0)
@@ -614,6 +672,9 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         lance_step();
         hd64570_step();
         nvram_step();
+    } else if (cfg.platform == PLATFORM_C4000) {
+        duart_advance(advanced);
+        nvram_step();
     } else {
         scc_advance(advanced);
     }
@@ -641,10 +702,10 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
             snprintf(stop_detail, sizeof stop_detail, "interrupted by user");
             return STOP_MONITOR;
         case CONS_BREAK:
-            if (cfg.platform == PLATFORM_C2500)
-                duart_send_break();
-            else
+            if (cfg.platform == PLATFORM_AGS)
                 scc_send_break();
+            else
+                duart_send_break();
             break;
         case CONS_REGS:
             console_flush();

@@ -74,6 +74,20 @@ else
     fail=$((fail + 1))
 fi
 
+# Firmware-free Cisco 4000 sysctl regressions (control/status registers read
+# back what was written, reset to zero, the 1 MB shmem window wraps), built
+# with the emulator's compiler flags.
+out=$(timeout 30 ./build/c4000_sysctl_unit 2>&1)
+rc=$?
+if [ $rc -eq 0 ]; then
+    echo "PASS c4000-sysctl-unit"
+    pass=$((pass + 1))
+else
+    echo "FAIL c4000-sysctl-unit (exit $rc):"
+    printf '%s\n' "$out" | sed 's/^/    /'
+    fail=$((fail + 1))
+fi
+
 # run NAME MAX_CYCLES EXPECTED [extra emulator args...]
 run() {
     name=$1 cycles=$2 expect=$3
@@ -349,6 +363,28 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
         printf '%s\n' "$out" | tr -d '\r' | tail -8 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
+fi
+
+# Cisco 4000: the monitor ROM runs to the main-memory parity test and
+# stops there. Without parity logic the test cannot inject its bus
+# error, so it reports the failure and aborts -- the stopping point is the
+# acceptance criterion, the parity behaviour is not. SKIP without the ROM.
+C4000_ROM=software/4000/rom.bin
+if [ -e "$C4000_ROM" ]; then
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --max-cycles 200000000 \
+        --until "failed main memory parity test" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "PASS c4000-parity-stop"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-parity-stop (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-parity-stop (missing $C4000_ROM)"
+    skip=$((skip + 1))
 fi
 
 # AGS board version through a bitfield read: the AGS ROM reads the board

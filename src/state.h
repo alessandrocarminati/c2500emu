@@ -35,6 +35,7 @@ void duart_state(state *s);
 void scc_state(state *s);
 void ags_sysctl_state(state *s);
 void ags_nvram_state(state *s);
+void c4000_sysctl_state(state *s);
 void lance_state(state *s);
 void flash_state(state *s);
 void hd64570_state(state *s);

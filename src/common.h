@@ -10,7 +10,7 @@
 #define MB(x) ((uint32_t)(x) << 20)
 
 /* Emulated machine, selected with --platform. */
-enum emu_platform { PLATFORM_C2500 = 0, PLATFORM_AGS };
+enum emu_platform { PLATFORM_C2500 = 0, PLATFORM_AGS, PLATFORM_C4000 };
 
 /* AGS board variants, selected with --platform csc1..csc4;
  * they differ in CPU, PROM1 bank and the status register version field.

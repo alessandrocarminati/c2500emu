@@ -1,0 +1,125 @@
+/* c4000_sysctl_unit: the 4000 control/status registers and the
+ * shared-memory window. Drives the io_region callbacks directly the way the
+ * bus does (a 32-bit access is two big-endian halfwords); only the device's
+ * own dependencies (snapshot describer, console raw-mode query, platform
+ * query) are stubbed.
+ *
+ * Checks: reset reads 0, the monitor's error-3 masked bits read 0, writes
+ * stick and read back (the error-4 check), and the 1 MB shmem window wraps
+ * (the monitor's sizing probe). */
+#include <stdio.h>
+#include <stdlib.h>
+#include "dev/c4000_sysctl.h"
+#include "state.h"
+
+void state_field(state *s, const char *tag, void *p, size_t len)
+{
+    (void)s; (void)tag; (void)p; (void)len;
+}
+
+bool console_is_raw(void) { return false; }
+
+/* c4000_sysctl_state() is platform-guarded; this test links the device
+ * object, so supply the platform query it (and only it) references. */
+enum emu_platform machine_platform(void) { return PLATFORM_C4000; }
+
+#define REQUIRE(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "%s:%d: %s\n", __func__, __LINE__, #expr); \
+        return false; \
+    } \
+} while (0)
+
+/* A 32-bit register access, split the way bus.c splits it. */
+static uint32_t read32(const io_region *r, uint32_t off)
+{
+    return (uint32_t)r->read16(r->opaque, off) << 16 |
+           (uint32_t)r->read16(r->opaque, off + 2);
+}
+
+static void write32(const io_region *r, uint32_t off, uint32_t v)
+{
+    r->write16(r->opaque, off, (uint16_t)(v >> 16));
+    r->write16(r->opaque, off + 2, (uint16_t)v);
+}
+
+/* Error-3 masks: the CONTROL and SHMEM
+ * bits the monitor requires to read 0 after reset. */
+#define CTL_E3_MASK   (0xf0000000u /*PERR*/ | 0x200u | 0x100u | 0x80u | \
+                       0x40u | 0x20u | 0x10u | 0x8u | 0x6u | 0x1u)
+#define SHMEM_E3_MASK (0xff000000u /*PARITY*/ | 0x80u | 0x8u | 0x4u | 0x2u | 0x1u)
+
+static bool test_reset_zero(void)
+{
+    const io_region *ctl = c4000_ctl_region();
+    const io_region *st = c4000_status_region();
+    c4000_sysctl_reset();
+    REQUIRE(read32(ctl, 0) == 0);
+    REQUIRE(read32(st, 0) == 0);
+    REQUIRE((read32(ctl, 0) & CTL_E3_MASK) == 0);
+    REQUIRE((read32(st, 0) & SHMEM_E3_MASK) == 0);
+    return true;
+}
+
+static bool test_readback(void)
+{
+    const io_region *ctl = c4000_ctl_region();
+    const io_region *st = c4000_status_region();
+    c4000_sysctl_reset();
+    /* The monitor's initial control value (0xf098) write + readback: the error-4 check */
+    write32(ctl, 0, 0xf098u);
+    REQUIRE(read32(ctl, 0) == 0xf098u);
+    REQUIRE((read32(ctl, 0) & CTL_E3_MASK) != 0);   /* the written bits stick */
+    /* every bit round-trips, and the two registers are independent */
+    write32(ctl, 0, 0xdeadbeefu);
+    write32(st, 0, 0x12345678u);
+    REQUIRE(read32(ctl, 0) == 0xdeadbeefu);
+    REQUIRE(read32(st, 0) == 0x12345678u);
+    write32(ctl, 0, 0x00000000u);
+    REQUIRE(read32(st, 0) == 0x12345678u);         /* status untouched */
+    c4000_sysctl_reset();
+    REQUIRE(read32(ctl, 0) == 0);
+    REQUIRE(read32(st, 0) == 0);
+    return true;
+}
+
+static bool test_shmem_wrap(void)
+{
+    const io_region *sh = c4000_shmem_region();
+    /* The sizing probe: write 0x06000000 and 0x06100000, read 0x06000000
+     * back. The window is 1 MB, so the second write aliases onto the first
+     * and the monitor concludes "1 MB". */
+    write32(sh, 0x000000, 0x00000001u);
+    write32(sh, 0x100000, 0xfeedfaceu);            /* offset 0x100000 wraps to 0 */
+    REQUIRE(read32(sh, 0x000000) == 0xfeedfaceu);
+    /* distinct offsets inside the window do not alias */
+    write32(sh, 0x000000, 0x11111111u);
+    write32(sh, 0x001000, 0x22222222u);
+    REQUIRE(read32(sh, 0x000000) == 0x11111111u);
+    REQUIRE(read32(sh, 0x001000) == 0x22222222u);
+    /* byte granularity wraps the same way */
+    sh->write8(sh->opaque, 0x0fffff, 0x5a);
+    REQUIRE(sh->read8(sh->opaque, 0x0fffff) == 0x5a);
+    sh->write8(sh->opaque, 0x100000, 0xa5);        /* wraps to offset 0 */
+    REQUIRE(sh->read8(sh->opaque, 0x000000) == 0xa5);
+    REQUIRE(sh->read8(sh->opaque, 0x0fffff) == 0x5a);
+    return true;
+}
+
+int main(void)
+{
+    const struct { const char *name; bool (*run)(void); } tests[] = {
+        { "reset-zero", test_reset_zero },
+        { "readback", test_readback },
+        { "shmem-wrap", test_shmem_wrap },
+    };
+    unsigned passed = 0, failed = 0;
+    log_verbosity = LOG_ERROR;
+    for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++) {
+        bool okay = tests[i].run();
+        printf("%s c4000-sysctl-unit:%s\n", okay ? "PASS" : "FAIL", tests[i].name);
+        if (okay) passed++; else failed++;
+    }
+    printf("c4000_sysctl_unit: %u passed, %u failed, 0 skipped\n", passed, failed);
+    return failed ? EXIT_FAILURE : EXIT_SUCCESS;
+}

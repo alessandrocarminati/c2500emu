@@ -20,8 +20,9 @@ static void usage(FILE *fp)
 "\n"
 "Platform:\n"
 "      --platform NAME     emulated machine: c2500 (default), ags (= csc2),\n"
-"                          or an AGS/CSC board variant: csc2, csc3, csc4\n"
-"                          (AGS: Multibus layout, SCC console; hardware partial)\n"
+"                          an AGS/CSC board variant: csc2, csc3, csc4\n"
+"                          (AGS: Multibus layout, SCC console; hardware partial),\n"
+"                          or c4000 (Cisco 4000; hardware partial, no NIMs yet)\n"
 "\n"
 "Images:\n"
 "  -r, --rom FILE          boot ROM image (required)\n"
@@ -46,7 +47,8 @@ static void usage(FILE *fp)
 "                          AGS: 0x2101 boot the PROM1 image, 0x2104 try network\n"
 "                          boot then fall back to PROM1; default 0xffff reaches\n"
 "                          the monitor prompt\n"
-"  -m, --ram MB            DRAM size: 4, 8 or 16 (default 8)\n"
+"  -m, --ram MB            DRAM size: 4, 8 or 16 (default 8; the 4000 defaults\n"
+"                          to 16, its monitor sizes for it)\n"
 "\n"
 "Board identity (X24C44 cookie):\n"
 "  -c, --cookie FILE       32-byte cookie image; the options below override\n"
@@ -245,6 +247,7 @@ int main(int argc, char **argv)
     enum { AGS_SEL_MAX = 32 };
     char *card_sels[AGS_SEL_MAX];
     int n_card_sels = 0;
+    bool ram_given = false;   /* --ram was given explicitly (else the 4000 wants 16) */
     int c;
 
     while ((c = getopt_long(argc, argv, "r:f:n:c:m:b:w:t:l:dvqh", opts, NULL)) != -1) {
@@ -269,6 +272,7 @@ int main(int argc, char **argv)
                 { "csc2",  PLATFORM_AGS,   AGS_CSC2 },
                 { "csc3",  PLATFORM_AGS,   AGS_CSC3 },
                 { "csc4",  PLATFORM_AGS,   AGS_CSC4 },
+                { "c4000", PLATFORM_C4000, AGS_CSC2 },
             };
             bool ok = false;
             for (size_t i = 0; i < sizeof plats / sizeof plats[0]; i++)
@@ -279,7 +283,7 @@ int main(int argc, char **argv)
                     break;
                 }
             if (!ok) {
-                fprintf(stderr, "--platform: c2500, ags (=csc2), csc2, csc3, csc4\n");
+                fprintf(stderr, "--platform: c2500, ags (=csc2), csc2, csc3, csc4, c4000\n");
                 return 1;
             }
             break;
@@ -304,7 +308,7 @@ int main(int argc, char **argv)
         case 'f': cfg.flash_path = optarg; break;
         case 'n': cfg.nvram_path = optarg; break;
         case 'c': cfg.cookie_path = optarg; break;
-        case 'm': cfg.ram_mb = (uint32_t)parse_u64(optarg, "RAM size"); break;
+        case 'm': cfg.ram_mb = (uint32_t)parse_u64(optarg, "RAM size"); ram_given = true; break;
         case 'b':
             if (cfg.n_breakpoints == (int)(sizeof cfg.breakpoints / sizeof cfg.breakpoints[0])) {
                 fprintf(stderr, "too many breakpoints\n");
@@ -446,6 +450,19 @@ int main(int argc, char **argv)
             fprintf(stderr, "--aux is AGS-only: the 2500 has no AUX port\n");
             return 1;
         }
+    } else if (cfg.platform == PLATFORM_C4000) {
+        /* The 4000 has no Multibus cage and no 2500-style
+         * fixed Ethernet/serial ports, so none of those options apply. RAM
+         * defaults to 16 MB: the monitor's sizing probe assumes it. */
+        if (n_card_sels || cfg.eth[0] || cfg.eth[1] || cfg.serial[0] ||
+            cfg.serial[1] || cfg.aux || cfg.has_mac) {
+            fprintf(stderr, "the 4000 has no Multibus cage, fixed Ethernet, serial "
+                    "ports or AUX port yet: --card/--eth0/--eth1/"
+                    "--serial0/--serial1/--aux/--mac do not apply\n");
+            return 1;
+        }
+        if (!ram_given)
+            cfg.ram_mb = 16;
     } else {
         if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1]) {
             fprintf(stderr, "--eth0/--eth1/--serial0/--serial1 are 2500-only: the "
