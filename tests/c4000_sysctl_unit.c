@@ -217,6 +217,46 @@ static bool test_shmem_wrap(void)
     return true;
 }
 
+/* The 4000's LANCE DMAs received frames through the shared-memory
+ * window. A DMA write must store parity under the current generation mode,
+ * so the CPU's read-back -- which checks it -- returns the data and raises
+ * no level-6 parity error. The check covers all four bytes of a longword,
+ * so whole longwords are DMA-written. */
+static bool test_dma_parity(void)
+{
+    const io_region *st = c4000_status_region();
+    const io_region *sh = c4000_shmem_region();
+    c4000_sysctl_reset();
+    stub_intc_calls = 0;
+    stub_slice_calls = 0;
+
+    /* odd mode (the power-on default): DMA-write two whole longwords, as a
+     * frame lands in a ring buffer, and read them back */
+    write32(st, 0, 0x00000002u);                    /* PARITY_ODD: odd mode */
+    static const uint8_t frame[] = { 0xff, 0x00, 0x5a, 0xa5,
+                                     0x11, 0x22, 0x33, 0x44 };
+    for (unsigned i = 0; i < sizeof frame; i++)
+        c4000_shmem_dma_write8(0x000100 + i, frame[i]);
+    for (unsigned i = 0; i < sizeof frame; i++)
+        REQUIRE(sh->read8(sh->opaque, 0x000100 + i) == frame[i]);
+    REQUIRE(read32(st, 0) == 0x00000002u);          /* odd mode, no error bits */
+    REQUIRE(stub_intc_calls == 0);
+    REQUIRE(stub_slice_calls == 0);
+
+    /* even mode: the DMA write follows the current generation, so the read
+     * still matches */
+    write32(st, 0, 0x00000000u);                    /* even mode */
+    static const uint8_t even[] = { 0x3c, 0x00, 0xff, 0x5a };
+    for (unsigned i = 0; i < sizeof even; i++)
+        c4000_shmem_dma_write8(0x000200 + i, even[i]);
+    REQUIRE(sh->read8(sh->opaque, 0x000200) == 0x3c);
+    REQUIRE(read32(st, 0) == 0x00000000u);
+    REQUIRE(stub_intc_calls == 0);
+
+    c4000_sysctl_reset();
+    return true;
+}
+
 int main(void)
 {
     const struct { const char *name; bool (*run)(void); } tests[] = {
@@ -225,6 +265,7 @@ int main(void)
         { "parity-ctl", test_parity_ctl },
         { "shmem-parity", test_shmem_parity },
         { "shmem-wrap", test_shmem_wrap },
+        { "dma-parity", test_dma_parity },
     };
     unsigned passed = 0, failed = 0;
     log_verbosity = LOG_ERROR;

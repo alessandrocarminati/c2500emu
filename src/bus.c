@@ -518,14 +518,40 @@ static inline uint8_t *dma_ptr(uint32_t a)
     return iomem ? &iomem[a & iomem_mask] : &ram[a & ram_mask];
 }
 
-uint8_t  bus_dma_read8(uint32_t a)             { return *dma_ptr(a); }
-void     bus_dma_write8(uint32_t a, uint8_t v) { *dma_ptr(a) = v; }
+/* On the 4000 the LANCE DMAs through the shared-memory window, so its
+ * buffer addresses index shmem and writes must carry parity; elsewhere DMA
+ * goes to the 2500's I/O memory or main RAM. */
+uint8_t bus_dma_read8(uint32_t a)
+{
+    if (platform == PLATFORM_C4000)
+        return c4000_shmem_dma_read8(a);
+    return *dma_ptr(a);
+}
+
+void bus_dma_write8(uint32_t a, uint8_t v)
+{
+    if (platform == PLATFORM_C4000) {
+        c4000_shmem_dma_write8(a, v);
+        return;
+    }
+    *dma_ptr(a) = v;
+}
+
 uint16_t bus_dma_read16(uint32_t a)
 {
+    if (platform == PLATFORM_C4000)
+        return (uint16_t)(c4000_shmem_dma_read8(a) << 8 |
+                          c4000_shmem_dma_read8(a + 1));
     return (uint16_t)(*dma_ptr(a) << 8 | *dma_ptr(a + 1));
 }
+
 void bus_dma_write16(uint32_t a, uint16_t v)
 {
+    if (platform == PLATFORM_C4000) {
+        c4000_shmem_dma_write8(a, (uint8_t)(v >> 8));
+        c4000_shmem_dma_write8(a + 1, (uint8_t)v);
+        return;
+    }
     *dma_ptr(a) = (uint8_t)(v >> 8);
     *dma_ptr(a + 1) = (uint8_t)v;
 }

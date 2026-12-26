@@ -220,6 +220,21 @@ static void shmem_write16(void *o, uint32_t off, uint16_t v)
                spar_expected((uint8_t)v, shmem_evenpar()));
 }
 
+/* LANCE DMA: a 4000 Ethernet buffer address is an offset into shmem.
+ * The write must carry parity -- the CPU reads a received frame back through
+ * shmem_read8, which checks it, and a mismatch raises a level-6 parity error. */
+uint8_t c4000_shmem_dma_read8(uint32_t off)
+{
+    return shmem[off & SHMEM_MASK];
+}
+
+void c4000_shmem_dma_write8(uint32_t off, uint8_t v)
+{
+    uint32_t a = off & SHMEM_MASK;
+    shmem[a] = v;
+    spar_write(a, spar_expected(v, shmem_evenpar()));
+}
+
 /* The board cookie. The monitor's get-cookie call is not supported (it
  * returns -1), so IOS reads the cookie straight out of memory at
  * 0x02110040. Read-only: vendor Cisco, a

@@ -81,6 +81,18 @@ bool c4000_sysctl_parity_error(uint32_t lanes)
     unexpected_handler(__func__);
 }
 
+uint8_t c4000_shmem_dma_read8(uint32_t off)
+{
+    (void)off;
+    unexpected_handler(__func__);
+}
+
+void c4000_shmem_dma_write8(uint32_t off, uint8_t v)
+{
+    (void)off; (void)v;
+    unexpected_handler(__func__);
+}
+
 /* Public register/command values. */
 enum { R_CMD = 0, R_ARG = 2, R_READ = 4, R_WRITE0 = 8, R_WRITE1 = 12,
        R_RXSTATUS = 16, R_RXLENGTH = 18, R_RXTYPE = 20, R_MEMX = 24 };

@@ -27,6 +27,7 @@
 #include "../intc.h"
 #include "cookie.h"
 #include "../state.h"
+#include "../machine.h"
 
 /* CSR0 */
 #define C0_INIT 0x0001
@@ -81,17 +82,41 @@ struct lance {
     uint32_t tx_frames, rx_frames, rx_missed, rx_filtered;
 };
 
-static struct lance units[2];
-static netdev *nets[2];
-static bool irq_wired[2] = { true, true };
+/* Units 0/1 are the 2500's Ethernet at 0x02130000/0x02130040; units 2-5 are
+ * the 4000's EIM LANCE units, placed by lance_set_base() from the EIM card. */
+static struct lance units[6];
+static netdev *nets[6];
+static bool irq_wired[6] = { true, true };   /* 2-5 wired when their card is */
 
 /* ---- helpers ------------------------------------------------------------- */
+
+/* The irq_source values are bit positions in the intc lines[] mask, and
+ * LANCE2-5 were appended after the existing sources, so the mapping is
+ * not linear: units 0/1 -> LANCE0/1, units 2-5 -> LANCE2-5. */
+static enum irq_source lance_irq_src(int unit)
+{
+    return unit < 2 ? (enum irq_source)(IRQ_SRC_LANCE0 + unit)
+                    : (enum irq_source)(IRQ_SRC_LANCE2 + unit - 2);
+}
 
 static void update_irq(int unit)
 {
     struct lance *l = &units[unit];
-    intc_set_line(IRQ_LEVEL_LANCE, unit ? IRQ_SRC_LANCE1 : IRQ_SRC_LANCE0,
+    /* Units 0/1 are the 2500's Ethernet on level 4. Units 2-5 are the 4000's
+     * EIM LANCEs, which interrupt on level 3 there
+     * and take their vector from the card's vector register,
+     * not the IPL autovector. */
+    int level = unit < 2 ? IRQ_LEVEL_LANCE : IRQ_LEVEL_EIM;
+    intc_set_line(level, lance_irq_src(unit),
                   irq_wired[unit] && (l->csr0 & C0_IRQ) && (l->csr0 & C0_INEA));
+}
+
+/* True when a unit has a pending enabled interrupt: its level line is up. The
+ * 4000 EIM's vector provider uses this to find the interrupting slot. */
+bool lance_irq_active(int unit)
+{
+    const struct lance *l = &units[unit];
+    return irq_wired[unit] && (l->csr0 & C0_IRQ) && (l->csr0 & C0_INEA);
 }
 
 /* Interface interrupt status bit of a unit: Ethernet0 is the network B
@@ -265,7 +290,7 @@ static void receive(int unit, const uint8_t *frame, size_t len, bool with_fcs)
 void lance_poll_rx(void)
 {
     uint8_t buf[2048];
-    for (int u = 0; u < 2; u++) {
+    for (int u = 0; u < 6; u++) {
         ssize_t n;
         /* a few frames per poll; the rest wait in the host queue */
         for (int k = 0; k < 8 && (n = net_recv(nets[u], buf, sizeof buf)) > 0; k++) {
@@ -334,7 +359,7 @@ static void transmit_ring(int unit)
 
 void lance_step(void)
 {
-    for (int u = 0; u < 2; u++)
+    for (int u = 0; u < 6; u++)
         if (units[u].csr0 & C0_TXON)
             transmit_ring(u);
 }
@@ -388,7 +413,7 @@ static uint16_t lance_read16(void *o, uint32_t off)
 static void lance_write16(void *o, uint32_t off, uint16_t v)
 {
     struct lance *l = o;
-    int unit = l == &units[1];
+    int unit = (int)(l - units);
 
     if (off == 2) {
         l->rap = v & 3;
@@ -415,10 +440,20 @@ static void lance_write16(void *o, uint32_t off, uint16_t v)
     }
 }
 
-static const io_region regions[2] = {
+/* Units 2-5 start unregistered (base 0); the EIM card calls lance_set_base()
+ * then bus_add_io() for the slots it fits. */
+static io_region regions[6] = {
     { .name = "lance0", .base = 0x02130000, .size = 6, .opaque = &units[0],
       .read16 = lance_read16, .write16 = lance_write16 },
     { .name = "lance1", .base = 0x02130040, .size = 6, .opaque = &units[1],
+      .read16 = lance_read16, .write16 = lance_write16 },
+    { .name = "lance2", .base = 0, .size = 6, .opaque = &units[2],
+      .read16 = lance_read16, .write16 = lance_write16 },
+    { .name = "lance3", .base = 0, .size = 6, .opaque = &units[3],
+      .read16 = lance_read16, .write16 = lance_write16 },
+    { .name = "lance4", .base = 0, .size = 6, .opaque = &units[4],
+      .read16 = lance_read16, .write16 = lance_write16 },
+    { .name = "lance5", .base = 0, .size = 6, .opaque = &units[5],
       .read16 = lance_read16, .write16 = lance_write16 },
 };
 
@@ -445,23 +480,33 @@ void lance_reset_lines(uint16_t mask)
 
 void lance_reset(void)
 {
-    for (int u = 0; u < 2; u++)
+    for (int u = 0; u < 6; u++)
         reset_unit(u);
+}
+
+void lance_reset_unit(int unit)
+{
+    if (unit >= 0 && unit < 6)
+        reset_unit(unit);
 }
 
 void lance_init(void) { lance_reset(); }
 void lance_attach(int unit, netdev *n) { nets[unit] = n; }
 void lance_irq_enable(int unit, bool on) { irq_wired[unit] = on; update_irq(unit); }
+void lance_set_base(int unit, uint32_t addr) { regions[unit].base = addr; }
 const io_region *lance_region(int unit) { return &regions[unit]; }
 
 void lance_state(state *s)
 {
-    state_field(s, "lance", units, sizeof units);
+    /* Only the 4000 keeps all six units; the 2500/AGS snapshot stays two units
+     * so snapshots saved before this change still load (a size mismatch is fatal). */
+    size_t n = machine_platform() == PLATFORM_C4000 ? 6 : 2;
+    state_field(s, "lance", units, n * sizeof units[0]);
 }
 
 void lance_info(FILE *fp)
 {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 6; i++) {
         struct lance *l = &units[i];
         fprintf(fp, "lance%d (Ethernet%d, %s): CSR0=%04x mode=%04x mac=%02x%02x.%02x%02x.%02x%02x\n"
                 "        rx ring %u@%06x idx %u, tx ring %u@%06x idx %u; tx %u rx %u missed %u filtered %u\n",

@@ -14,6 +14,12 @@ const io_region *c4000_shmem_region(void);    /* 0x06000000, 1 MB window */
 const io_region *c4000_cookie_region(void);   /* 0x02110040, read-only */
 void c4000_sysctl_info(FILE *fp);
 
+/* LANCE DMA: the 4000's Ethernet DMAs frames through the shared-memory
+ * window, so bus.c routes DMA reads/writes here on the c4000. A write stores
+ * correct parity; a read does not check it (the LANCE never does). */
+uint8_t c4000_shmem_dma_read8(uint32_t off);
+void    c4000_shmem_dma_write8(uint32_t off, uint8_t v);
+
 /* Main-memory parity: the bus calls these on RAM accesses. The
  * PARITY_GEN bit is inverted against the AGS one: 0 selects even parity. */
 bool c4000_sysctl_evenpar(void);
