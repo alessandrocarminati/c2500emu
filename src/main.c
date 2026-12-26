@@ -96,6 +96,12 @@ static void usage(FILE *fp)
 "      --token0 SPEC, --token1 SPEC   Token Ring backend: none (default, no\n"
 "                          cable) or udp:LPORT:HOST:RPORT (one frame per\n"
 "                          datagram; point two emulators at each other)\n"
+"      --bri0 SPEC           ISDN BRI backend: none (default, no line) or\n"
+"                          udp:LPORT:HOST:RPORT (one HDLC frame per datagram\n"
+"                          after a channel byte, 1=B1 2=B2 3=D; point two\n"
+"                          emulators at each other). Leased lines only\n"
+"                          (\"isdn leased-line BRI0\"); dialled calls are not\n"
+"                          supported yet\n"
 "\n"
 "AGS cards (Multibus cage; --platform ags/csc2..csc4 only):\n"
 "      --card MODEL[@SLOT][,KEY=VALUE]...  fit a Multibus card and configure it\n"
@@ -201,7 +207,7 @@ int main(int argc, char **argv)
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
            OPT_UPTIME, OPT_UPTIME_WORDS,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
-           OPT_TOKEN0, OPT_TOKEN1,
+           OPT_TOKEN0, OPT_TOKEN1, OPT_BRI0,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
            OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
            OPT_AUX, OPT_ENV_TCP, OPT_NIM };
@@ -248,6 +254,7 @@ int main(int argc, char **argv)
         { "serial1",       required_argument, 0, OPT_SERIAL1 },
         { "token0",        required_argument, 0, OPT_TOKEN0 },
         { "token1",        required_argument, 0, OPT_TOKEN1 },
+        { "bri0",          required_argument, 0, OPT_BRI0 },
         { "board",         required_argument, 0, OPT_BOARD },
         { "confreg",       required_argument, 0, OPT_CONFREG },
         { "mac",           required_argument, 0, OPT_MAC },
@@ -459,6 +466,7 @@ int main(int argc, char **argv)
         case OPT_SERIAL1:     cfg.serial[1] = optarg; break;
         case OPT_TOKEN0:      cfg.token[0] = optarg; break;
         case OPT_TOKEN1:      cfg.token[1] = optarg; break;
+        case OPT_BRI0:        cfg.bri = optarg; break;
         case OPT_AUX:         cfg.aux = optarg; break;
         case OPT_ENV_TCP:     cfg.env_tcp = optarg; break;
         case OPT_BOARD:
@@ -546,11 +554,12 @@ int main(int argc, char **argv)
          * ports; its Ethernet NIMs are fitted with --nim. RAM defaults
          * to 16 MB: the monitor's sizing probe assumes it. */
         if (n_card_sels || cfg.eth[0] || cfg.eth[1] || cfg.serial[0] ||
-            cfg.serial[1] || cfg.token[0] || cfg.token[1] || cfg.aux) {
+            cfg.serial[1] || cfg.token[0] || cfg.token[1] || cfg.bri ||
+            cfg.aux) {
             fprintf(stderr, "the 4000 has no Multibus cage or 2500-style fixed "
                     "ports: fit Ethernet with --nim eim@N,eth=SPEC; --card/"
-                    "--eth0/--eth1/--serial0/--serial1/--token0/--token1/--aux "
-                    "do not apply\n");
+                    "--eth0/--eth1/--serial0/--serial1/--token0/--token1/--bri0/"
+                    "--aux do not apply\n");
             return 1;
         }
         /* Cards that name a slot (@) are fitted first, in command-line order,
@@ -582,9 +591,9 @@ int main(int argc, char **argv)
             return 1;
         }
         if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1] ||
-            cfg.token[0] || cfg.token[1]) {
-            fprintf(stderr, "--eth0/--eth1/--serial0/--serial1/--token0/--token1 are "
-                    "2500-only: the AGS fits cards with --card\n");
+            cfg.token[0] || cfg.token[1] || cfg.bri) {
+            fprintf(stderr, "--eth0/--eth1/--serial0/--serial1/--token0/--token1/"
+                    "--bri0 are 2500-only: the AGS fits cards with --card\n");
             return 1;
         }
         if (cfg.has_mac) {

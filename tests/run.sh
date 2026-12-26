@@ -160,8 +160,8 @@ if [ -z "$QUICK" ]; then
         --confreg 0x2142 -c "$COOKIE" -n "$NVRAM" -f "$IOS103"
     # --board model tests: the cookie advertises a Token Ring (2502) or
     # BRI (2503) board and IOS lists the interfaces from it. No --cookie: the
-    # board type comes from --board. The TMS380 is emulated; the
-    # MC68302 is not yet, so the BRI interface stays shut down.
+    # board type comes from --board. Both chips are emulated;
+    # without --token0/--bri0 the interfaces have no line and stay down.
     run board-2502 4000000000 "1 Token Ring/IEEE 802.5 interface" \
         --board 2502 -m 16 --confreg 0x2142 -n "$NVRAM" -f "$IOS112"
     run board-2503 4000000000 "1 ISDN Basic Rate interface" \
@@ -1414,6 +1414,24 @@ if [ -z "$QUICK" ]; then
         pass=$((pass + 1))
     else
         echo "FAIL token-pair (run tests/ifpair.py by hand for details)"
+        fail=$((fail + 1))
+    fi
+fi
+
+# ISDN BRI: two 2503s back to back over a UDP line, both leased B
+# channels (needs python3)
+if [ -z "$QUICK" ]; then
+    if ! command -v python3 >/dev/null; then
+        echo "SKIP bri-pair (missing python3)"
+        skip=$((skip + 1))
+    elif [ ! -e "$IOS112" ]; then
+        echo "SKIP bri-pair (missing $IOS112)"
+        skip=$((skip + 1))
+    elif python3 -I tests/ifpair.py "$EMU" "$ROM" "$IOS112" bri >/dev/null 2>&1; then
+        echo "PASS bri-pair"
+        pass=$((pass + 1))
+    else
+        echo "FAIL bri-pair (run tests/ifpair.py by hand for details)"
         fail=$((fail + 1))
     fi
 fi

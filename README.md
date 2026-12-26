@@ -153,6 +153,13 @@ snapshot keeps its own uptime.
                                     emulators at each other to join their
                                     rings (`--token1` is the second ring of
                                     a 2515)
+    --bri0 udp:7000:127.0.0.1:7001  ISDN BRI (MC68302) on the 2503/2504:
+                                    one HDLC frame per UDP datagram after a
+                                    channel byte (1=B1, 2=B2, 3=D); leased
+                                    lines only -- configure with
+                                    "interface bri0 / no shutdown" and
+                                    "isdn leased-line BRI0". Dialled calls
+                                    are not supported yet
 
 Without `--eth0` the port has no cable. Cables can also be plugged,
 swapped or pulled while the router runs: `Ctrl-] d`, then for example
@@ -359,10 +366,10 @@ The `--board` models set the cookie's interface-set byte (E = Ethernet,
 R = Token Ring, B = BRI, T = serial): 2501 is 1 Ethernet + 2 serial, 2502 is
 1 Token Ring + 2 serial, 2503 adds a BRI, 2504 is 1 Token Ring + 2 serial +
 BRI, 2513 is 1 Token Ring + 1 Ethernet + 2 serial, 2514 is 2 Ethernet + 2
-serial, 2515 is 2 Token Ring + 2 serial. The Token Ring (TMS380) is
-emulated -- `--token0`/`--token1` (see Networking) --; the BRI (MC68302) is
-not yet: IOS still lists that interface from the cookie, but with no hardware
-behind it, so keep it shut down (the emulator warns at start-up).
+serial, 2515 is 2 Token Ring + 2 serial. The Token Ring (TMS380) and the BRI
+(MC68302) are emulated -- `--token0`/`--token1` and `--bri0` (see
+Networking). The BRI works as a leased line (`isdn leased-line BRI0`); dialled
+calls are not supported yet.
 
 The cookie shipped in `IOS/` says "2 Ethernet" (type `0x02`), a board
 **without serial ports**: IOS lists no Serial interfaces and rejects
@@ -402,6 +409,10 @@ does. `--confreg` is written to the `--nvram` file like any other change.
 - TokenRing0 (TMS380, Madge firmware) works on the Token Ring boards:
   `--token0 udp:LPORT:HOST:RPORT` joins two emulators on a ring and they
   ping (2502, 2504 and 2513 with IOS 11.2 tested; `tests/ifpair.py`).
+- BRI0 (MC68302 + TP3420) works on the 2503/2504: `--bri0 udp:...` joins two
+  emulators on an ISDN line and, after `isdn leased-line BRI0`, both B
+  channels ping (2503 with IOS 11.2 tested; `tests/ifpair.py`). Dialled calls
+  are not supported yet.
 - Flash is one or two SIMMs of four bit-reversed Intel 28F016SA chips
   (`--flash-size 4|8|16`; 16 = two 8 MB SIMMs, the 2500's maximum). The
   SIMMs are reported in the Cancun ASIC register, so IOS shows "4096K",

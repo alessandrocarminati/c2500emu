@@ -22,7 +22,7 @@ static void (*const modules[])(state *) = {
     machine_state, bus_state, cpu_state, intc_state, sysctl_state, nvram_state,
     cookie_state, timer_state, duart_state, scc_state, ags_sysctl_state,
     ags_nvram_state, c4000_sysctl_state, lance_state, c4000_eim_state,
-    flash_state, hd64570_state, tms380_state,
+    flash_state, hd64570_state, tms380_state, mc68302_state,
 };
 
 /* Find a record by tag in a loaded file. */

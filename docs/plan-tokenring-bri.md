@@ -1,8 +1,9 @@
 # Plan: Token Ring and ISDN BRI
 
-Status: the Token Ring half is **implemented** (`src/dev/tms380.c`,
-`--token0`/`--token1`); the ISDN BRI half is **plan only**. Anything marked
-*verify* has not been checked against a running image yet.
+Status: both halves are **implemented** -- Token Ring (`src/dev/tms380.c`,
+`--token0`/`--token1`) and ISDN BRI (`src/dev/mc68302.c`, `--bri0`,
+leased lines; dialled calls do not work yet). Anything marked *verify* has
+not been checked against a running image yet.
 
 ## Where they plug in
 
