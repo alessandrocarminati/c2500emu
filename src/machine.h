@@ -38,7 +38,7 @@ typedef struct machine_config {
     const char *nim_eth[C4000_NIM_MAX];
     /* Cookie (board identity). Without cookie_path the cookie starts zeroed
      * and is built from these; with it, the ones given override the file. */
-    int         board;           /* 0 = not given, else 2501, 2514 */
+    int         board;           /* 0 = not given, else a --board model (2501..2515) */
     bool        has_mac;
     uint8_t     mac[6];          /* Ethernet0; IOS derives Ethernet1 as +1 */
     bool        has_serial_number;
@@ -79,6 +79,10 @@ void machine_request_quit(void);
 enum emu_platform machine_platform(void);
 /* The AGS board variant (only meaningful when machine_platform() == AGS). */
 enum emu_ags machine_ags_variant(void);
+
+/* Map a --board model (2501, 2502, ...) to the cookie's INTERFACE_* byte;
+ * 0 for a model the 2500 family does not have. */
+uint8_t machine_board_type(int model);
 
 /* Exact emulated time in CPU cycles, valid inside device handlers too. */
 uint64_t machine_cycles(void);

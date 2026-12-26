@@ -323,7 +323,9 @@ interface set (byte 0), vendor (1), Ethernet0 MAC (2-7),
 processor (8) and BCD serial number (16-19). Command-line options set these
 fields:
 
-    --board 2501|2514       interface set + processor (Cancun)
+    --board MODEL           2500 board model (interface set + processor):
+                            2501 1E2T, 2502 1R2T, 2503 1E2T1B, 2504 1R2T1B,
+                            2513 1R2T1E, 2514 2E2T, 2515 2R2T
     --mac 0000.0c38.897e    Ethernet0 MAC; IOS gives Ethernet1 the next one
     --serial-number N       up to 8 digits
     --save-cookie FILE      write the resulting 32-byte image
@@ -334,6 +336,15 @@ and fills it from the options. Missing fields default to a 2501 with MAC
 `0000.0c00.0001`, so give each instance its own `--mac` when they share a
 segment. The emulator logs the decoded cookie at start-up. It warns when
 `--serialN` is given on a board without that port.
+
+The `--board` models set the cookie's interface-set byte (E = Ethernet,
+R = Token Ring, B = BRI, T = serial): 2501 is 1 Ethernet + 2 serial, 2502 is
+1 Token Ring + 2 serial, 2503 adds a BRI, 2504 is 1 Token Ring + 2 serial +
+BRI, 2513 is 1 Token Ring + 1 Ethernet + 2 serial, 2514 is 2 Ethernet + 2
+serial, 2515 is 2 Token Ring + 2 serial. The Token Ring (TMS380) and BRI
+(MC68302) chips are not emulated yet: IOS still lists those interfaces from
+the cookie, but with no hardware behind them, so keep them shut down (the
+emulator warns at start-up).
 
 The cookie shipped in `IOS/` says "2 Ethernet" (type `0x02`), a board
 **without serial ports**: IOS lists no Serial interfaces and rejects

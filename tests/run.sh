@@ -11,6 +11,9 @@ COOKIE=software/NVRAM.cookie.bin
 # ios12.1.18 aliases referred to.
 IOS103=software/2500/os/c2500-i-l.103-9.bin
 IOS121=software/2500/os/c2500-i-lx.121-18.bin
+# An 11.2 image for the --board model tests: it lists the Token Ring
+# and ISDN BRI interfaces the board cookie advertises.
+IOS112=software/2500/os/c2500-i-l.112-8.bin
 # The EEPROM file is written as the router writes it: each run gets a fresh
 # copy of the repo image, so tests neither change it nor affect each other.
 NVRAM_SRC=nvram.bin
@@ -153,6 +156,14 @@ if [ -z "$QUICK" ]; then
         --board 2514 -m 16 --confreg 0x2102 -c "$COOKIE" -f software/2500/os/c2500-js-l.122-32.bin
     run confreg-ignore-config 4000000000 "initial configuration dialog?" \
         --confreg 0x2142 -c "$COOKIE" -n "$NVRAM" -f "$IOS103"
+    # --board model tests: the cookie advertises a Token Ring (2502) or
+    # BRI (2503) board and IOS lists the interfaces from it. The TMS380 /
+    # MC68302 chips themselves are not emulated yet, so the interfaces
+    # stay shut down. No --cookie: the board type comes from --board.
+    run board-2502 4000000000 "1 Token Ring/IEEE 802.5 interface" \
+        --board 2502 -m 16 --confreg 0x2142 -n "$NVRAM" -f "$IOS112"
+    run board-2503 4000000000 "1 ISDN Basic Rate interface" \
+        --board 2503 -m 16 --confreg 0x2142 -n "$NVRAM" -f "$IOS112"
 fi
 
 # AGS: the 8.0(9) boot ROM prints its banner through the SCN68562 SCC console

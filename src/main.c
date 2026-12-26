@@ -61,10 +61,12 @@ static void usage(FILE *fp)
 "  -c, --cookie FILE       32-byte cookie image; the options below override\n"
 "                          its fields. Without it the cookie is built from\n"
 "                          them (defaults: 2501, MAC 0000.0c00.0001)\n"
-"      --board MODEL       2501 (1 Ethernet, 2 serial) or 2514 (2 Ethernet,\n"
-"                          2 serial): interface set and processor fields\n"
-"      --mac ADDR          Ethernet0 MAC (0000.0c38.897e or 00:00:0c:38:89:7e);\n"
-"                          IOS gives Ethernet1 the next address\n"
+"      --board MODEL       2500 board model, sets the cookie interface set:\n"
+"                          2501 1E2T, 2502 1R2T, 2503 1E2T1B, 2504 1R2T1B,\n"
+"                          2513 1R2T1E, 2514 2E2T, 2515 2R2T\n"
+"      --mac ADDR          Ethernet MAC (0000.0c38.897e or 00:00:0c:38:89:7e).\n"
+"                          2500: Ethernet0 (IOS gives Ethernet1 the next);\n"
+"                          c4000: the board cookie's address for its EIM\n"
 "      --serial-number N   processor board serial number, up to 8 digits\n"
 "      --save-cookie FILE  write the resulting 32-byte cookie to FILE\n"
 "\n"
@@ -423,8 +425,9 @@ int main(int argc, char **argv)
         case OPT_ENV_TCP:     cfg.env_tcp = optarg; break;
         case OPT_BOARD:
             cfg.board = (int)parse_u64(optarg, "board");
-            if (cfg.board != 2501 && cfg.board != 2514) {
-                fprintf(stderr, "--board: 2501 or 2514\n");
+            if (machine_board_type(cfg.board) == 0) {
+                fprintf(stderr, "--board: 2501, 2502, 2503, 2504, 2513, 2514 "
+                        "or 2515\n");
                 return 1;
             }
             break;

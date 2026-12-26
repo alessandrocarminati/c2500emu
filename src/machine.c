@@ -57,6 +57,22 @@ enum emu_platform machine_platform(void) { return cfg.platform; }
 
 enum emu_ags machine_ags_variant(void) { return cfg.variant; }
 
+/* --board model -> the cookie's INTERFACE_* byte (cookie.c boards[]).
+ * 0 = not a 2500-family model. */
+uint8_t machine_board_type(int model)
+{
+    switch (model) {
+    case 2501: return 0x07;   /* 1E2T:   Ethernet0, Serial0/1 */
+    case 2502: return 0x08;   /* 1R2T:   TokenRing0, Serial0/1 */
+    case 2503: return 0x0b;   /* 1E2T1B: Ethernet0, Serial0/1, BRI0 */
+    case 2504: return 0x0c;   /* 1R2T1B: TokenRing0, Serial0/1, BRI0 */
+    case 2513: return 0x12;   /* 1R2T1E: TokenRing0, Serial0/1, Ethernet0 */
+    case 2514: return 0x14;   /* 2E2T:   Ethernet0/1, Serial0/1 */
+    case 2515: return 0x13;   /* 2R2T:   TokenRing0/1, Serial0/1 */
+    default:   return 0;
+    }
+}
+
 /* The PROM1 system-image bank for the variant: CSC3/CSC4 use the 8 MB bank
  * (0x01400000); CSC1/CSC2 the ROMSIZE-derived one. */
 static uint32_t ags_prom1_base(void)
@@ -227,10 +243,8 @@ static int init_c2500_devices(void)
              cfg.has_mac ? "" : " (default MAC 0000.0c00.0001: give each instance its own --mac)");
     }
     /* processor field: Cancun = 6 */
-    if (cfg.board == 2501)
-        cookie_set_board(0x07, 6);   /* INTERFACE_1E2T: Ethernet0, Serial0/1 */
-    else if (cfg.board == 2514)
-        cookie_set_board(0x14, 6);   /* INTERFACE_2E2T: Ethernet0/1, Serial0/1 */
+    if (cfg.board)
+        cookie_set_board(machine_board_type(cfg.board), 6);
     if (cfg.has_mac)
         cookie_set_mac(cfg.mac);
     if (cfg.has_serial_number)
@@ -243,6 +257,18 @@ static int init_c2500_devices(void)
         LOGI("machine", "cookie written to %s", cfg.save_cookie);
     }
     cookie_describe();
+    {
+        /* The Token Ring (TMS380) and BRI (MC68302) chips are not emulated
+         * yet: IOS still creates the interfaces from the cookie, but
+         * they have no hardware behind them, so keep them shut down. */
+        uint8_t bt = cookie_board_type();
+        if (bt == 0x08 || bt == 0x0c || bt == 0x12 || bt == 0x13)
+            LOGW("machine", "board type %02x has Token Ring: the TMS380 is not "
+                 "emulated yet, keep the interface shut down", bt);
+        if (bt == 0x0b || bt == 0x0c)
+            LOGW("machine", "board type %02x has BRI: the MC68302 is not "
+                 "emulated yet, keep the interface shut down", bt);
+    }
     for (int i = 0; i < 2; i++)
         if (cfg.serial[i] && cookie_serial_ports() <= i)
             LOGW("machine", "--serial%d: the cookie's board type %02x has %d serial ports, "
