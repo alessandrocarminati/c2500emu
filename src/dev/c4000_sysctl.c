@@ -20,9 +20,17 @@
  * clears them (the ROM's clear sequence writes 0 then 1). The
  * bus RAM path drives the lanes through c4000_sysctl_parity_error(); the
  * PARITY_GEN bit selects the generation/check parity (0 = even -- the
- * opposite of the AGS bit). Shared-memory parity and its level-6 interrupt
- * come later, so the monitor now passes its main-memory test and stops at
- * "failed shared memory parity test".
+ * opposite of the AGS bit).
+ *
+ * Shared-memory parity works like the main-memory one with three
+ * differences: the SHMEM register's parity bit (0x02) set means ODD; an
+ * error raises one level 6 interrupt (autovector 30), never a bus error;
+ * and the status, bits 31:24, is 0x10 (CPU access) plus the lanes -- byte 0
+ * is 0x08, byte 3 is 0x01 (the byte order is reversed against the CONTROL
+ * lanes). A 0-to-1 change of PERR_CLEAR (0x01) clears the
+ * status and drops level 6 (the ROM's clear sequence). With both
+ * tests modelled the monitor passes them and prints "No system proms
+ * present" (no system image is fitted yet).
  *
  * Shared-memory window (0x06000000): a 1 MB buffer over the
  * whole 0x06000000-0x06FFFFFF range. The monitor sizes it by writing
@@ -33,10 +41,13 @@
  * (Sizing runs after the parity test, so the parity-stop boot does not
  * reach it; the unit test checks the wrap directly.)
  */
+#include <string.h>
 #include "c4000_sysctl.h"
 #include "../common.h"
 #include "../machine.h"
 #include "../state.h"
+#include "../intc.h"
+#include "../cpu/musashi/m68k.h"
 
 /* CONTROL register bits. The PERR lanes are
  * hardware status: read-only to the CPU, set only by parity errors. */
@@ -44,6 +55,15 @@
 #define C4000_CTL_PARITY_CLEAR  0x00000080u  /* clear parity err, 0-to-1 */
 #define C4000_CTL_ENABLE_BERR   0x00000020u  /* enable bus err, active hi */
 #define C4000_CTL_PARITY_GEN    0x00000008u  /* 0: even par, 1: odd par */
+
+/* SHMEM register bits. Unlike CONTROL's PARITY_GEN, the 0x02 bit
+ * set means ODD. The status (bits 31:24) is read-only to the CPU: 0x10 marks
+ * a CPU (MPU) access, and the lane bits run byte 0 = 0x08 down to byte 3 =
+ * 0x01 (reversed against the CONTROL lane order). */
+#define C4000_SHMEM_PARITY_ODD   0x00000002u
+#define C4000_SHMEM_PERR_CLEAR   0x00000001u  /* clear status, 0-to-1 */
+#define C4000_SHMEM_PARITY_MASK  0xff000000u
+#define C4000_SHMEM_MPU_PERR     0x10000000u
 
 static struct {
     uint32_t control;   /* control register, 0x02110000 */
@@ -85,10 +105,20 @@ static uint16_t status_read16(void *o, uint32_t off)
 static void status_write16(void *o, uint32_t off, uint16_t v)
 {
     (void)o;
+    uint32_t old = s.status;
     if (off == 0)
-        s.status = (s.status & 0xffffu) | ((uint32_t)v << 16);
+        /* bits 31:24 are the parity status: read-only, the write keeps them */
+        s.status = (s.status & 0xff00ffffu) | ((uint32_t)(v & 0x00ff) << 16);
     else
         s.status = (s.status & 0xffff0000u) | v;
+    /* A 0-to-1 change of PERR_CLEAR clears the status bits and drops level
+     * 6: the ROM's clear sequence writes the register with the bit clear,
+     * then with it set. */
+    if ((old & C4000_SHMEM_PERR_CLEAR) == 0 &&
+        (s.status & C4000_SHMEM_PERR_CLEAR) != 0) {
+        s.status &= ~C4000_SHMEM_PARITY_MASK;
+        intc_set_line(6, IRQ_SRC_C4000_PERR, false);
+    }
     LOGD("c4000", "SHMEM/STATUS <- %08x", s.status);
 }
 
@@ -96,15 +126,77 @@ static void status_write16(void *o, uint32_t off, uint16_t v)
  * so the sizing probe's write to 0x06100000 lands on offset 0. */
 #define SHMEM_MASK 0xfffffu
 
+/* Shared-memory parity: one bit per byte, valid for odd parity at
+ * power-on (shmem is zero, the odd bit of zero is 1). Writes update it for
+ * the current generation mode; a soft reset keeps it, as it keeps the shmem
+ * contents themselves. */
+static uint8_t shmem_par[MB(1) / 8];
+
+static inline uint8_t spar_read(uint32_t off)
+{
+    return (uint8_t)((shmem_par[off >> 3] >> (off & 7)) & 1);
+}
+
+static inline void spar_write(uint32_t off, uint8_t bit)
+{
+    if (bit)
+        shmem_par[off >> 3] |= (uint8_t)(1u << (off & 7));
+    else
+        shmem_par[off >> 3] &= (uint8_t)~(1u << (off & 7));
+}
+
+/* The parity bit a byte must carry under the current mode: even parity makes
+ * the byte's 1-count plus the bit even, odd parity makes it odd. */
+static inline uint8_t spar_expected(uint8_t b, bool even)
+{
+    uint8_t ones = (uint8_t)__builtin_parity(b);
+    return even ? ones : (uint8_t)!ones;
+}
+
+/* The SHMEM register's parity bit is inverted against CONTROL's: 0x02 set
+ * selects odd. */
+static bool shmem_evenpar(void)
+{
+    return (s.status & C4000_SHMEM_PARITY_ODD) == 0;
+}
+
+/* A shared-memory read checks all four bytes of its longword -- the
+ * monitor's read subtests expect every lane even for a byte read -- and on a
+ * mismatch ORs 0x10 | lanes into status bits 31:24 and raises one level 6
+ * interrupt (the normal autovector, 30); it never faults. The ROM
+ * snapshots (status & 0xff000000) >> 24 and clears it with a 0-to-1 write of
+ * PERR_CLEAR. The CPU core looks for interrupts only when a time slice
+ * starts, so end the current one: the test leaves two nops before it checks
+ * the read. */
+static void shmem_parity_check(uint32_t off)
+{
+    bool even = shmem_evenpar();
+    uint32_t base = (off & SHMEM_MASK) & ~3u;
+    uint32_t lanes = 0;
+    for (int i = 0; i < 4; i++) {
+        uint32_t a = base + (uint32_t)i;
+        if (spar_read(a) != spar_expected(shmem[a], even))
+            lanes |= 0x08000000u >> i;
+    }
+    if (!lanes)
+        return;
+    s.status |= C4000_SHMEM_MPU_PERR | lanes;
+    intc_set_line(6, IRQ_SRC_C4000_PERR, true);
+    m68k_end_timeslice();
+    LOGD("c4000", "shmem parity: lanes %x -> status %08x", lanes, s.status);
+}
+
 static uint8_t shmem_read8(void *o, uint32_t off)
 {
     (void)o;
+    shmem_parity_check(off);
     return shmem[off & SHMEM_MASK];
 }
 
 static uint16_t shmem_read16(void *o, uint32_t off)
 {
     (void)o;
+    shmem_parity_check(off);
     return (uint16_t)(shmem[off & SHMEM_MASK] << 8 |
                       shmem[(off + 1) & SHMEM_MASK]);
 }
@@ -112,14 +204,20 @@ static uint16_t shmem_read16(void *o, uint32_t off)
 static void shmem_write8(void *o, uint32_t off, uint8_t v)
 {
     (void)o;
-    shmem[off & SHMEM_MASK] = v;
+    uint32_t a = off & SHMEM_MASK;
+    shmem[a] = v;
+    spar_write(a, spar_expected(v, shmem_evenpar()));
 }
 
 static void shmem_write16(void *o, uint32_t off, uint16_t v)
 {
     (void)o;
-    shmem[off & SHMEM_MASK] = (uint8_t)(v >> 8);
-    shmem[(off + 1) & SHMEM_MASK] = (uint8_t)v;
+    uint32_t a = off & SHMEM_MASK;
+    shmem[a] = (uint8_t)(v >> 8);
+    shmem[(a + 1) & SHMEM_MASK] = (uint8_t)v;
+    spar_write(a, spar_expected((uint8_t)(v >> 8), shmem_evenpar()));
+    spar_write((a + 1) & SHMEM_MASK,
+               spar_expected((uint8_t)v, shmem_evenpar()));
 }
 
 static const io_region ctl_region = {
@@ -144,6 +242,14 @@ const io_region *c4000_shmem_region(void)  { return &shmem_region; }
 
 void c4000_sysctl_reset(void)
 {
+    /* The shmem parity bits are initialised once, at power-on: valid for
+     * odd parity (shmem is zero, the odd bit of zero is 1). A soft reset
+     * keeps them, as it keeps the shmem contents themselves. */
+    static bool par_init;
+    if (!par_init) {
+        memset(shmem_par, 0xff, sizeof shmem_par);
+        par_init = true;
+    }
     s.control = 0;
     s.status = 0;
     /* shmem keeps its contents across a soft reset, as the hardware does;
@@ -184,4 +290,5 @@ void c4000_sysctl_state(state *st)
     state_field(st, "c4000_control", &s.control, sizeof s.control);
     state_field(st, "c4000_status", &s.status, sizeof s.status);
     state_field(st, "c4000_shmem", shmem, sizeof shmem);
+    state_field(st, "c4000_shmemp", shmem_par, sizeof shmem_par);
 }

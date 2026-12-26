@@ -10,6 +10,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "dev/c4000_sysctl.h"
+#include "intc.h"
+#include "cpu/musashi/m68k.h"
 #include "state.h"
 
 void state_field(state *s, const char *tag, void *p, size_t len)
@@ -22,6 +24,25 @@ bool console_is_raw(void) { return false; }
 /* c4000_sysctl_state() is platform-guarded; this test links the device
  * object, so supply the platform query it (and only it) references. */
 enum emu_platform machine_platform(void) { return PLATFORM_C4000; }
+
+/* The shared-memory parity check raises the level-6 line and ends the time
+ * slice; this test links neither the interrupt controller nor the CPU core,
+ * so stub both and record what they get. */
+static int      stub_intc_calls;
+static int      stub_level;
+static enum irq_source stub_src;
+static bool     stub_asserted;
+static int      stub_slice_calls;
+
+void intc_set_line(int level, enum irq_source src, bool asserted)
+{
+    stub_intc_calls++;
+    stub_level = level;
+    stub_src = src;
+    stub_asserted = asserted;
+}
+
+void m68k_end_timeslice(void) { stub_slice_calls++; }
 
 #define REQUIRE(expr) do { \
     if (!(expr)) { \
@@ -76,9 +97,11 @@ static bool test_readback(void)
     write32(ctl, 0, 0xdeadbeefu);
     write32(st, 0, 0x12345678u);
     REQUIRE(read32(ctl, 0) == 0x0eadbeefu);
-    REQUIRE(read32(st, 0) == 0x12345678u);
+    /* the status register's bits 31:24 are read-only: the written
+     * parity information is ignored, the rest round-trips */
+    REQUIRE(read32(st, 0) == 0x00345678u);
     write32(ctl, 0, 0x00000000u);
-    REQUIRE(read32(st, 0) == 0x12345678u);         /* status untouched */
+    REQUIRE(read32(st, 0) == 0x00345678u);         /* status untouched */
     c4000_sysctl_reset();
     REQUIRE(read32(ctl, 0) == 0);
     REQUIRE(read32(st, 0) == 0);
@@ -113,6 +136,64 @@ static bool test_parity_ctl(void)
     return true;
 }
 
+/* A shared-memory read checks all four bytes of its longword; a
+ * mismatch ORs 0x10 | lanes into status bits 31:24 (byte 0 = 0x08 down to
+ * byte 3 = 0x01, reversed against the CONTROL lanes), raises level 6 with the new source and
+ * ends the time slice -- never a fault. The status bits are read-only, and
+ * a 0-to-1 write of PERR_CLEAR clears them and drops level 6 (the
+ * ROM's sequence: write the bit clear, then set). */
+static bool test_shmem_parity(void)
+{
+    const io_region *st = c4000_status_region();
+    const io_region *sh = c4000_shmem_region();
+    c4000_sysctl_reset();
+    stub_intc_calls = 0;
+    stub_slice_calls = 0;
+
+    /* consistent odd-mode read: data back, no status change, no interrupt */
+    write32(st, 0, 0x00000002u);                    /* PARITY_ODD: odd mode */
+    write32(sh, 0x000000, 0x11223344u);
+    REQUIRE(read32(sh, 0x000000) == 0x11223344u);
+    REQUIRE(read32(st, 0) == 0x00000002u);
+    REQUIRE(stub_intc_calls == 0);
+    REQUIRE(stub_slice_calls == 0);
+
+    /* write in even mode, read in odd: all four bytes mismatch */
+    write32(st, 0, 0x00000000u);                    /* even mode */
+    write32(sh, 0x000004, 0xdeadbeefu);
+    write32(st, 0, 0x00000002u);                    /* odd mode again */
+    REQUIRE(read32(sh, 0x000004) == 0xdeadbeefu);   /* the data is returned */
+    REQUIRE(read32(st, 0) == 0x1f000002u);          /* 0x10 | all four lanes */
+    REQUIRE(stub_intc_calls > 0);
+    REQUIRE(stub_level == 6);
+    REQUIRE(stub_src == IRQ_SRC_C4000_PERR);
+    REQUIRE(stub_asserted);
+    REQUIRE(stub_slice_calls > 0);
+
+    /* The ROM's clear: PERR_CLEAR 0, then 1 -- the written value keeps
+     * bits 31:24 out (they are read-only), the edge clears them */
+    write32(st, 0, 0x00000002u);                    /* status & ~PERR_CLEAR */
+    write32(st, 0, 0x00000003u);                    /* status | PERR_CLEAR */
+    REQUIRE(read32(st, 0) == 0x00000003u);          /* bits 31:24 cleared */
+    REQUIRE(!stub_asserted);                        /* level 6 dropped */
+
+    /* one bad byte reports one lane: byte 5 of memory is byte 1 of its
+     * longword -> 0x04; a byte read still checks all four bytes */
+    write32(st, 0, 0x00000002u);                    /* odd mode */
+    write32(sh, 0x000004, 0x11223344u);             /* all four bytes odd */
+    write32(st, 0, 0x00000000u);                    /* even mode */
+    sh->write8(sh->opaque, 0x000005, 0x5a);         /* byte 5: even bits */
+    write32(st, 0, 0x00000002u);                    /* odd mode again */
+    REQUIRE(sh->read8(sh->opaque, 0x000005) == 0x5a);
+    REQUIRE(read32(st, 0) == 0x14000002u);          /* 0x10 | byte 1 lane */
+
+    /* the status bits are read-only: a write cannot set them */
+    write32(st, 0, 0xfffffffeu);                    /* bits 23:0, not 31:24 */
+    REQUIRE(read32(st, 0) == 0x14fffffeu);
+    c4000_sysctl_reset();
+    return true;
+}
+
 static bool test_shmem_wrap(void)
 {
     const io_region *sh = c4000_shmem_region();
@@ -142,6 +223,7 @@ int main(void)
         { "reset-zero", test_reset_zero },
         { "readback", test_readback },
         { "parity-ctl", test_parity_ctl },
+        { "shmem-parity", test_shmem_parity },
         { "shmem-wrap", test_shmem_wrap },
     };
     unsigned passed = 0, failed = 0;

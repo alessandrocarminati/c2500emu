@@ -365,27 +365,29 @@ if [ -z "$QUICK" ] && [ -e "$AGS_ROM" ]; then
     fi
 fi
 
-# Cisco 4000: the monitor ROM passes the main-memory parity test
-# (the bus RAM path models it) and goes on to the shared-memory one, where it
-# stops. Shared-memory parity and its level-6 interrupt come later, so that
-# test cannot generate them and reports the failure and aborts -- the
-# stopping point is the acceptance criterion, the parity behaviour is not.
-# SKIP without ROM.
+# Cisco 4000: the monitor ROM passes the main-memory parity
+# test (the bus RAM path models it) and the shared-memory one (the shmem
+# window models it), then prints "No system proms present" -- no system
+# image is fitted yet. That message is the acceptance criterion. The
+# monitor then retries the bootfile and restarts itself; the test stops at
+# the first message. Note the monitor's system-image scan covers the whole
+# 16 MB EPROM window and the part past the ROM reads as zero, so the
+# message takes ~670M cycles to reach. SKIP without ROM.
 C4000_ROM=software/4000/rom.bin
 if [ -e "$C4000_ROM" ]; then
-    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --max-cycles 200000000 \
-        --until "failed shared memory parity test" </dev/null 2>&1)
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --max-cycles 750000000 \
+        --until "No system proms present" </dev/null 2>&1)
     rc=$?
     if [ $rc -eq 0 ]; then
-        echo "PASS c4000-parity-stop"
+        echo "PASS c4000-boot"
         pass=$((pass + 1))
     else
-        echo "FAIL c4000-parity-stop (exit $rc); last output:"
+        echo "FAIL c4000-boot (exit $rc); last output:"
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
 else
-    echo "SKIP c4000-parity-stop (missing $C4000_ROM)"
+    echo "SKIP c4000-boot (missing $C4000_ROM)"
     skip=$((skip + 1))
 fi
 
@@ -393,24 +395,31 @@ fi
 # bits -- odd after the first boot's writes -- but CONTROL resets to even,
 # and musashi's reset vector fetch reads address 0/4 from that RAM. The
 # fetch must bypass the parity model (the real machine fetches vectors from
-# the boot EPROM), or the stale odd bits latch PERR lanes and the second
-# boot fails the reset check (error 3). Trigger the reset by reloading
-# counter 0 (watchdog, 4 ticks) at the lights loop, which the first boot
-# reaches after the shared-memory test aborts; the second boot must then
-# pass the reset check and the main-memory parity test as well, printing
-# the shared-memory failure a second time.
+# the boot EPROM), or the stale odd bits latch PERR lanes and the next boot
+# fails the reset check (error 3). Break at the monitor's restart() call
+# (01007a42, reached after both parity tests and both "No system proms
+# present" messages of a boot cycle), reload 8254 counter 0 (watchdog, 4
+# ticks) so the reset fires as the ROM restarts itself, and require the
+# next boot to pass the parity tests too. The message prints twice per boot
+# (the EXC_RESET case and the failed bootfile attempt), so two full boot
+# cycles after the reset show four messages and two stops at the call site,
+# plus exactly one watchdog-expiry warning (the reset -- the ROM's own
+# restarts do not expire the timer). Without the bypass the next boot dies
+# at error 3 and only the first boot's two messages appear.
 if [ -e "$C4000_ROM" ]; then
-    out=$(printf 'b 01001292\nc\npoke 02120000 04 b\npoke 02120000 00 b\nc\n' |
+    out=$(printf 'b 01007a42\nc\npoke 02120000 04 b\npoke 02120000 00 b\nc\nq\n' |
         $EMU --platform c4000 --watchdog -d -r "$C4000_ROM" \
-            --max-cycles 250000000 2>&1)
+            --max-cycles 1400000000 2>&1)
     rc=$?
-    n_shmem=$(printf '%s\n' "$out" | grep -c "failed shared memory parity test")
-    n_main=$(printf '%s\n' "$out" | grep -c "failed main memory parity test")
-    if [ $rc -eq 0 ] && [ "$n_shmem" -eq 2 ] && [ "$n_main" -eq 0 ]; then
+    n_proms=$(printf '%s\n' "$out" | grep -c "No system proms present")
+    n_wd=$(printf '%s\n' "$out" | grep -c "watchdog expired")
+    n_bp=$(printf '%s\n' "$out" | grep -c "breakpoint at 01007a42")
+    if [ $rc -eq 0 ] && [ "$n_proms" -eq 4 ] && [ "$n_wd" -eq 1 ] &&
+       [ "$n_bp" -eq 2 ]; then
         echo "PASS c4000-warm-reset"
         pass=$((pass + 1))
     else
-        echo "FAIL c4000-warm-reset (exit $rc, shmem msgs $n_shmem, main msgs $n_main); last output:"
+        echo "FAIL c4000-warm-reset (exit $rc, proms msgs $n_proms, watchdog $n_wd, bp hits $n_bp); last output:"
         printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
         fail=$((fail + 1))
     fi
