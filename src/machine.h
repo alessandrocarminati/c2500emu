@@ -13,11 +13,12 @@ typedef struct machine_config {
     struct ags_hw ags;           /* AGS Multibus cards: --card/--ethernet/... */
     const char *rom_path;
     const char *ags_image;        /* AGS: PROM1 system image (cdata) at 0x01080000 */
+    const char *c4000_image;      /* c4000: IOS image served as a PROM1 EPROM block */
     const char *flash_path;      /* IOS image (flash contents), optional */
     const char *nvram_path;      /* optional */
     const char *cookie_path;     /* optional */
     int         rom_scrambled;   /* -1 auto, 0 plain, 1 scrambled */
-    uint32_t    ram_mb;          /* 4, 8 or 16 */
+    uint32_t    ram_mb;          /* 2500: 4/8/16; AGS: 8 (fixed); 4000: 8/16/32 */
     bool        nvram_readonly;  /* keep EEPROM writes in memory only */
     uint32_t    flash_mb;        /* 4, 8 or 16; 0 = from the image */
     bool        save_flash;      /* write flash back on exit */

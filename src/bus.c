@@ -14,6 +14,8 @@
 static enum emu_platform platform = PLATFORM_C2500;
 static uint8_t  *ram;
 static uint32_t  ram_size, ram_mask, ram_limit;
+static uint8_t  *exp_ram;        /* c4000 expansion RAM (-m 32): 16 MB at 0x05000000 */
+static uint32_t  exp_mask;
 static uint8_t  *iomem;
 static uint32_t  iomem_mask;
 static uint8_t  *rom;
@@ -21,6 +23,9 @@ static uint32_t  rom_size;
 static uint8_t  *ags_image;       /* PROM1 system image (--ags-image) */
 static uint32_t  ags_image_size;
 static uint32_t  ags_image_base;  /* the variant's PROM1 bank it is mapped at */
+static uint8_t  *c4000_image;     /* EPROM system-image block (--c4000-image) */
+static uint32_t  c4000_image_size;
+static uint32_t  c4000_image_base;
 static uint8_t  *ram_par;         /* AGS/c4000 main-memory parity: 1 bit/byte */
 static uint32_t  ram_par_size;    /* ram_par bytes = (ram_size + 7) / 8 */
 static io_region io[MAX_IO];
@@ -30,20 +35,30 @@ void bus_set_platform(enum emu_platform p) { platform = p; }
 
 void bus_init(uint32_t size, uint32_t iomem_size)
 {
-    ram = calloc(1, size);
+    /* The c4000's 32 MB option is two banks: 16 MB of main RAM at 0 plus a
+     * 16 MB expansion bank at 0x05000000 (rev-2 hardware; the
+     * monitor's sizing probe sees the expansion and reports 32 MB). Keep main
+     * RAM a contiguous 16 MB window and back the expansion separately. */
+    uint32_t main_size = (platform == PLATFORM_C4000 && size == MB(32))
+                         ? MB(16) : size;
+    ram = calloc(1, main_size);
+    if (main_size != size)
+        exp_ram = calloc(1, size - main_size);
     if (iomem_size) {
         iomem = calloc(1, iomem_size);
         iomem_mask = iomem_size - 1;
     }
-    if (!ram || (iomem_size && !iomem)) {
+    if (!ram || (iomem_size && !iomem) || (main_size != size && !exp_ram)) {
         LOGE("bus", "out of memory allocating %u bytes of RAM", size);
         exit(1);
     }
-    ram_size  = size;
-    ram_mask  = size - 1;
+    ram_size  = main_size;
+    ram_mask  = main_size - 1;
     ram_limit = MB(16);
+    if (exp_ram)
+        exp_mask = (size - main_size) - 1;
     if (platform == PLATFORM_AGS || platform == PLATFORM_C4000) {
-        ram_par_size = (size + 7) / 8;
+        ram_par_size = (main_size + 7) / 8;
         ram_par = calloc(1, ram_par_size);
         if (!ram_par) {
             LOGE("bus", "out of memory allocating parity for %u bytes of RAM", size);
@@ -72,8 +87,9 @@ void bus_free(void)
 {
     free(ram);
     free(iomem);
+    free(exp_ram);
     free(ram_par);
-    ram = iomem = ram_par = NULL;
+    ram = iomem = exp_ram = ram_par = NULL;
 }
 
 uint8_t *bus_ram(void)       { return ram; }
@@ -92,6 +108,13 @@ void bus_set_ags_image(uint8_t *data, uint32_t size, uint32_t base)
     ags_image = data;
     ags_image_size = size;
     ags_image_base = base;
+}
+
+void bus_set_c4000_image(uint8_t *data, uint32_t size, uint32_t base)
+{
+    c4000_image = data;
+    c4000_image_size = size;
+    c4000_image_base = base;
 }
 
 void bus_add_io(const io_region *r)
@@ -155,7 +178,7 @@ static void io_write16(io_region *r, uint32_t off, uint16_t v)
 
 /* ---- decode -------------------------------------------------------------- */
 
-enum region_kind { R_RAM, R_ROM, R_FLASH, R_IO, R_IOMEM, R_EMPTY_RO, R_FAULT };
+enum region_kind { R_RAM, R_ROM, R_FLASH, R_IO, R_IOMEM, R_EMPTY_RO, R_EXP, R_FAULT };
 
 /* AGS / CSC map: EPROM space at 0x01000000 (ROM0 + PROM1 banks), Multibus
  * memory and I/O windows -- a bus error means "no card fitted", including the
@@ -180,10 +203,12 @@ static enum region_kind ags_classify(uint32_t a)
  * EPROM 0x01000000-0x01FFFFFF, NVRAM 0x02000000 (32 KB X28C256), on-board I/O
  * 0x02110000-0x0213FFFF (control/status, 8254 + TCONTROL, DUART console), and
  * the shared-memory window 0x06000000-0x06FFFFFF (1 MB, dev/c4000_sysctl.c).
- * Expansion RAM at 0x05000000-0x051FFFFF is fitted absent: reads 0, writes
- * discarded, no fault -- the 32 MB sizing probe must conclude
- * "absent", not trap into the monitor. Flash (0x03000000) and the NIM slots
- * (0x08000000+) are not fitted: bus error. */
+ * Expansion RAM at 0x05000000 is fitted as a second 16 MB bank with --ram 32
+ * (R_EXP); absent otherwise -- reads 0, writes discarded, no fault -- so the
+ * 32 MB probe concludes "absent", not trap into the monitor. Flash
+ * (0x03000000-0x03FFFFFF) is also fitted absent and reads 0 / discards
+ * writes, so IOS's flash probe finds no image instead of trapping. The NIM
+ * slots (0x08000000+) are absent: bus error. */
 static enum region_kind c4000_classify(uint32_t a)
 {
     if (a < 0x01000000u) return a < ram_limit ? R_RAM : R_FAULT;
@@ -191,7 +216,10 @@ static enum region_kind c4000_classify(uint32_t a)
     if (a < 0x02008000u) return R_IO;              /* NVRAM */
     if (a < 0x02110000u) return R_FAULT;
     if (a < 0x02140000u) return R_IO;              /* on-board I/O */
-    if (a < 0x05000000u) return R_FAULT;           /* flash: absent */
+    if (a < 0x03000000u) return R_FAULT;
+    if (a < 0x04000000u) return R_EMPTY_RO;        /* flash: absent, reads 0 */
+    if (a < 0x05000000u) return R_FAULT;
+    if (exp_ram && a < 0x06000000u) return R_EXP;  /* expansion RAM: fitted (-m 32) */
     if (a < 0x05200000u) return R_EMPTY_RO;        /* expansion RAM: absent */
     if (a < 0x06000000u) return R_FAULT;
     if (a < 0x07000000u) return R_IO;              /* shared-memory window */
@@ -287,9 +315,13 @@ static uint8_t mem_read8(enum region_kind k, uint32_t a)
 {
     switch (k) {
     case R_RAM:   return ram[a & ram_mask];
+    case R_EXP:   return exp_ram[a & exp_mask];
     case R_ROM:
         if (ags_image && a >= ags_image_base && a - ags_image_base < ags_image_size)
             return ags_image[a - ags_image_base];
+        if (c4000_image && a >= c4000_image_base &&
+            a - c4000_image_base < c4000_image_size)
+            return c4000_image[a - c4000_image_base];
         a -= ROM_BASE;
         return a < rom_size ? rom[a] : 0;
     case R_FLASH: return flash_peek8(a - FLASH_BASE);
@@ -426,6 +458,16 @@ void bus_write(uint32_t addr, int size, uint32_t val, bus_fault *f)
         }
         return;
     }
+    case R_EXP: {
+        /* c4000 expansion bank (-m 32): no parity -- the monitor's parity test
+         * fudges memsize back to 16 MB and never checks this bank -- and no
+         * ram_limit window; it is exactly the 16 MB at 0x05000000. */
+        for (int i = 0; i < size; i++) {
+            uint32_t a = addr + (uint32_t)i;
+            exp_ram[a & exp_mask] = (uint8_t)(val >> (8 * (size - 1 - i)));
+        }
+        return;
+    }
     case R_FAULT:
         f->faulted = true;
         f->addr = addr;
@@ -505,6 +547,7 @@ uint8_t bus_peek8(uint32_t addr)
 void bus_state(state *s)
 {
     state_field(s, "ram", ram, ram_size);
+    state_field(s, "exp_ram", exp_ram, exp_ram ? exp_mask + 1 : 0);
     state_field(s, "ram_limit", &ram_limit, sizeof ram_limit);
     state_field(s, "iomem", iomem, iomem ? iomem_mask + 1 : 0);
     state_field(s, "rampar", ram_par, ram_par ? ram_par_size : 0);

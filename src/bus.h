@@ -81,6 +81,7 @@ uint32_t bus_ram_size(void);
 void     bus_set_ram_limit(uint32_t limit);   /* from system control reg 1 */
 void     bus_set_rom(uint8_t *data, uint32_t size);
 void     bus_set_ags_image(uint8_t *data, uint32_t size, uint32_t base);   /* PROM1 */
+void     bus_set_c4000_image(uint8_t *data, uint32_t size, uint32_t base); /* EPROM block */
 
 void bus_add_io(const io_region *r);
 

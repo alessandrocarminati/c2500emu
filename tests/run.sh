@@ -429,6 +429,86 @@ else
     skip=$((skip + 1))
 fi
 
+# Cisco 4000 system image: --c4000-image fabricates a PROM1 EPROM block
+# at 0x01020000 -- a relocation header (magic 0xB0EE, load address 0x12000), a
+# cdata/cload pair (magic 0xABCD, one load structure) and the file -- so the
+# monitor's system-image scan finds it and the boot loader unpacks
+# it to the image's load address. The monitor then prints the image's F3
+# text/data/bss sizes, read from the file header, and the stub starts.
+# confreg 0x0101 selects "boot default system software". The expected sizes
+# are the ones in the header of software/4000/c4000-i-mz.112-9.2. SKIP
+# when the ROM or the image is missing.
+C4000_IMG=software/4000/c4000-i-mz.112-9.2
+if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG" ]; then
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --c4000-image "$C4000_IMG" \
+        --confreg 0x0101 --max-cycles 750000000 \
+        --until "F3: 8852+2011034+165008 at 0x12000" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "PASS c4000-image-load"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-image-load (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-image-load (missing $C4000_ROM or $C4000_IMG)"
+    skip=$((skip + 1))
+fi
+
+# Cisco 4000 IOS boot: with the board cookie at 0x02110040 and the flash
+# window reading 0, IOS 11.2 decompresses, initialises and reaches the system
+# configuration dialog. The dialog only triggers by itself when the config
+# register's no-config bit is set (0x0040), so this uses confreg
+# 0x0141 -- the 0x0101 image boot stops at "Press RETURN to get
+# started!". Reaching the dialog takes ~1.3B cycles (the self-decompression
+# alone is ~1B), hence the large budget. A fresh scratch NVRAM keeps the config
+# empty so the dialog is offered. SKIP when the ROM or the image is missing.
+if [ -e "$C4000_ROM" ] && [ -e "$C4000_IMG" ]; then
+    NVF="$TMPDIR_T/c4000-ios-nvram.bin"
+    rm -f "$NVF"
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" --c4000-image "$C4000_IMG" \
+        --confreg 0x0141 -n "$NVF" --max-cycles 2500000000 \
+        --until "initial configuration dialog" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "PASS c4000-ios-boot"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-ios-boot (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-ios-boot (missing $C4000_ROM or $C4000_IMG)"
+    skip=$((skip + 1))
+fi
+
+# Cisco 4000 32 MB (-m 32): main RAM plus the 16 MB expansion bank at
+# 0x05000000 (rev-2 hardware). The monitor's sizing probe writes and reads
+# the expansion window and must report 0x2000000 bytes;
+# with the default 16 MB the same line reads 0x1000000. The sizing line is
+# only printed with the diagnostic confreg bit (0xA102) and appears within
+# the first million cycles, so a small budget suffices. SKIP without ROM.
+if [ -e "$C4000_ROM" ]; then
+    out=$($EMU --platform c4000 -q -r "$C4000_ROM" -m 32 --confreg 0xA102 \
+        --max-cycles 30000000 \
+        --until "Sizing memory...0x2000000 bytes" </dev/null 2>&1)
+    rc=$?
+    if [ $rc -eq 0 ]; then
+        echo "PASS c4000-ram-32"
+        pass=$((pass + 1))
+    else
+        echo "FAIL c4000-ram-32 (exit $rc); last output:"
+        printf '%s\n' "$out" | tr -d '\r' | tail -15 | sed 's/^/    /'
+        fail=$((fail + 1))
+    fi
+else
+    echo "SKIP c4000-ram-32 (missing $C4000_ROM)"
+    skip=$((skip + 1))
+fi
+
 # AGS board version through a bitfield read: the AGS ROM reads the board
 # version with bfextu on byte 0x02110103 -- the version:2 bitfield of the
 # board status register -- and Musashi issues that as a 32-bit read at an

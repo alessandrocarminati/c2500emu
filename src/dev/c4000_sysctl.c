@@ -220,6 +220,24 @@ static void shmem_write16(void *o, uint32_t off, uint16_t v)
                spar_expected((uint8_t)v, shmem_evenpar()));
 }
 
+/* The board cookie. The monitor's get-cookie call is not supported (it
+ * returns -1), so IOS reads the cookie straight out of memory at
+ * 0x02110040. Read-only: vendor Cisco, a
+ * fixed MAC and a fixed BCD serial. The fields IOS uses are vendor (1), the
+ * Ethernet address (2-7) and the serial (16-19); the rest stays zero. */
+static const uint8_t cookie[32] = {
+    [1]  = 0x01,                                  /* vendor: Cisco */
+    [2]  = 0x00, [3] = 0x00, [4] = 0x0c,          /* Ethernet address: */
+    [5]  = 0x00, [6] = 0x00, [7] = 0x01,          /*   00:00:0c:00:00:01 */
+    [16] = 0x12, [17] = 0x34, [18] = 0x56, [19] = 0x78, /* serial BCD 12345678 */
+};
+
+static uint8_t cookie_read8(void *o, uint32_t off)
+{
+    (void)o;
+    return off < sizeof cookie ? cookie[off] : 0;
+}
+
 static const io_region ctl_region = {
     .name = "c4000-ctl", .base = 0x02110000, .size = 0x4,
     .read16 = ctl_read16, .write16 = ctl_write16,
@@ -236,9 +254,15 @@ static const io_region shmem_region = {
     .read16 = shmem_read16, .write16 = shmem_write16,
 };
 
+static const io_region cookie_region = {
+    .name = "c4000-cookie", .base = 0x02110040, .size = 0x20,
+    .read8 = cookie_read8, .peek_mem = cookie,
+};
+
 const io_region *c4000_ctl_region(void)    { return &ctl_region; }
 const io_region *c4000_status_region(void) { return &status_region; }
 const io_region *c4000_shmem_region(void)  { return &shmem_region; }
+const io_region *c4000_cookie_region(void) { return &cookie_region; }
 
 void c4000_sysctl_reset(void)
 {

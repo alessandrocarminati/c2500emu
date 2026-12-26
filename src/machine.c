@@ -38,6 +38,7 @@
 static machine_config cfg;
 static uint8_t  *rom;
 static uint8_t  *ags_img;       /* PROM1 system image (--ags-image) */
+static uint8_t  *c4000_img;     /* EPROM system-image block (--c4000-image) */
 static netdev   *nets[2];
 static netdev   *serials[2];
 static netdev   *mci_nets[AGS_MCI_UNITS][AGS_MCI_MAX_CHAN];
@@ -60,6 +61,47 @@ static uint32_t ags_prom1_base(void)
 {
     return (cfg.variant == AGS_CSC3 || cfg.variant == AGS_CSC4) ? PROM1_8MB
                                                                 : PROM1_BASE;
+}
+
+/* ---- 4000 EPROM system-image block (--c4000-image) -------------------------
+ * The 4000 has no PROM1 socket, so the monitor's system-image scan (the
+ * whole EPROM window past the ROM) finds nothing and prints "No system proms
+ * present". --c4000-image fabricates a system image there: a relocation header
+ * (magic 0xB0EE: load address, structure size), then a cdata/cload pair
+ * (magic 0xABCD, one load structure) and the file. The monitor's boot loader
+ * unpacks the cload -- copying cload.len bytes from cload.addr to the
+ * header's load address (0x12000) -- and prints the
+ * image's F3 text/data/bss sizes. machine.c builds the block; bus.c serves it
+ * like the AGS PROM1 image. */
+#define C4000_IMG_BASE 0x01020000u   /* EPROM window, clear of the ROM */
+
+static void put_be(uint8_t *p, uint32_t v, int n)
+{
+    for (int i = 0; i < n; i++)
+        p[i] = (uint8_t)(v >> (8 * (n - 1 - i)));
+}
+
+/* Build the block for a file of `file_size` bytes mapped at `base`: a
+ * malloc'd buffer of 0x2E header bytes + the file, or NULL on OOM. The header
+ * is big-endian, as the 68k reads it. */
+static uint8_t *c4000_build_block(const uint8_t *file, uint32_t file_size,
+                                  uint32_t base)
+{
+    const uint32_t hdr = 0x2E;   /* relochdr 0x20 + cdata 6 + cload 8 */
+    uint8_t *blk = malloc(hdr + file_size);
+    if (!blk)
+        return NULL;
+    memset(blk, 0, hdr);
+    put_be(blk + 0x00, 0xB0EE, 2);            /* relocation header: magic */
+    put_be(blk + 0x02, 0x20, 2);              /* relocation header: size, skip to cdata */
+    put_be(blk + 0x04, 0x00012000u, 4);       /* relocation header: load address */
+    put_be(blk + 0x20, 0xABCD, 2);            /* cdata: magic */
+    put_be(blk + 0x22, 1, 2);                 /* cdata: one load structure */
+    put_be(blk + 0x24, 0, 2);                 /* cdata checksum: fabricated, no checksum */
+    put_be(blk + 0x26, base + hdr, 4);        /* cload: the file's EPROM address */
+    put_be(blk + 0x2A, file_size, 4);         /* cload: length */
+    memcpy(blk + hdr, file, file_size);
+    return blk;
 }
 
 static double elapsed_host(void)
@@ -391,9 +433,6 @@ static int init_c4000_devices(void)
     cfg.save_cookie = NULL;
     if (cfg.ags.n_cards)
         LOGW("machine", "--card ignored: the 4000 has no Multibus cage");
-    if (cfg.ram_mb != 16)
-        LOGW("machine", "the 4000 monitor sizes for 16 MB of RAM; --ram %u may not boot it",
-             cfg.ram_mb);
 
     nvram_init(machine_cycles, CPU_HZ);
     if (!cfg.nvram_path)
@@ -413,20 +452,45 @@ static int init_c4000_devices(void)
     bus_add_io(c4000_ctl_region());
     bus_add_io(c4000_status_region());
     bus_add_io(c4000_shmem_region());
+    bus_add_io(c4000_cookie_region());
     bus_add_io(nvram_region());
     bus_add_io(ags_timer_region());
     bus_add_io(duart_region());
 
-    LOGI("machine", "Cisco 4000: control/status registers, 1 MB shmem window, "
-         "8254 timer, DUART console (channel A)");
+    LOGI("machine", "Cisco 4000: control/status registers, board cookie, "
+         "1 MB shmem window, 8254 timer, DUART console (channel A)");
     return 0;
 }
 
 int machine_init(const machine_config *c)
 {
     cfg = *c;
-    if (cfg.ram_mb != 4 && cfg.ram_mb != 8 && cfg.ram_mb != 16) {
-        LOGE("machine", "RAM size must be 4, 8 or 16 MB");
+    /* RAM size is platform-specific: the 2500 takes 4/8/16 MB; the AGS is
+     * fixed at 8 MB (its ROM sizes RAM by bus-errors above the installed
+     * size, and main rejects -m for it); the 4000 takes 8/16 MB of main RAM
+     * or, at 32, main plus a 16 MB expansion bank (rev-2 hardware). The 4000
+     * hardware also has a 4 MB setting, but the emulator's RAM wraps at the
+     * installed size, so the monitor's sizing probe misreads 4 MB as 8 MB;
+     * 4 MB could not run an image anyway, so it is not offered. */
+    bool ram_ok;
+    switch (cfg.platform) {
+    case PLATFORM_C2500:
+        ram_ok = (cfg.ram_mb == 4 || cfg.ram_mb == 8 || cfg.ram_mb == 16);
+        break;
+    case PLATFORM_AGS:
+        ram_ok = (cfg.ram_mb == 8);
+        break;
+    case PLATFORM_C4000:
+        ram_ok = (cfg.ram_mb == 8 || cfg.ram_mb == 16 || cfg.ram_mb == 32);
+        break;
+    default:
+        ram_ok = false;
+        break;
+    }
+    if (!ram_ok) {
+        LOGE("machine", "RAM size %u MB not valid for this platform "
+                        "(2500: 4/8/16, AGS: 8 fixed, 4000: 8/16/32)",
+             cfg.ram_mb);
         return -1;
     }
     bus_set_platform(cfg.platform);
@@ -459,6 +523,32 @@ int machine_init(const machine_config *c)
         bus_set_ags_image(ags_img, img_size, base);
         LOGI("machine", "AGS system image %s (%u KB) at %08x", cfg.ags_image,
              img_size >> 10, base);
+    }
+    if (cfg.platform == PLATFORM_C4000 && cfg.c4000_image) {
+        uint32_t file_size, max = 0x02000000u - C4000_IMG_BASE - 0x2E;
+        uint8_t *file = load_file(cfg.c4000_image, &file_size, MB(16));
+        if (!file) {
+            LOGE("machine", "cannot load 4000 system image %s", cfg.c4000_image);
+            return -1;
+        }
+        /* The block (header + file) must stay inside the EPROM window, below
+         * 0x02000000, or the monitor's scan would walk off the end of it. */
+        if (file_size > max) {
+            LOGE("machine", "4000 system image %s is %u bytes: the EPROM block "
+                 "must fit below 0x02000000 (at most %u bytes)",
+                 cfg.c4000_image, file_size, max);
+            free(file);
+            return -1;
+        }
+        c4000_img = c4000_build_block(file, file_size, C4000_IMG_BASE);
+        free(file);
+        if (!c4000_img) {
+            LOGE("machine", "out of memory building the 4000 EPROM block");
+            return -1;
+        }
+        bus_set_c4000_image(c4000_img, 0x2E + file_size, C4000_IMG_BASE);
+        LOGI("machine", "4000 system image %s (%u KB) as an EPROM block at %08x",
+             cfg.c4000_image, (0x2E + file_size) >> 10, C4000_IMG_BASE);
     }
 
     idle_init(cfg.idle > 0 || (cfg.idle < 0 && cfg.realtime), cfg.idle_pc,
@@ -791,6 +881,7 @@ void machine_shutdown(void)
         fclose(trace_fp);
     free(rom);
     free(ags_img);
+    free(c4000_img);
     flash_free();
     for (int i = 0; i < 2; i++) {
         net_close(nets[i]);

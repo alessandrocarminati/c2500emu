@@ -54,6 +54,19 @@ The AGS AUX line is exposed with `--aux tcp:PORT`: a raw TCP byte stream on
 `127.0.0.1:PORT` (`PORT` 0 lets the kernel choose), one client at a time, no
 telnet negotiation. AGS-only.
 
+The Cisco 4000 (`--platform c4000`) has no PROM1 socket; `--c4000-image FILE`
+serves an IOS image to the monitor as a fabricated EPROM block at 0x01020000,
+which the monitor finds, copies to RAM and starts:
+
+    ./c2500emu --platform c4000 --rom software/4000/rom.bin \
+               --c4000-image software/4000/c4000-i-mz.112-9.2 --confreg 0x0101
+
+Main memory is selected with `-m MB` and is platform-specific: the 2500 takes
+4, 8 or 16 (default 8); the Cisco 4000 takes 8, 16 (the default) or 32, where
+32 fits the rev-2 expansion bank -- a further 16 MB at 0x05000000 -- which
+large images such as 12.1 need in order to boot; the AGS RAM is fixed at
+8 MB and rejects `-m`.
+
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
 quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 `--telnet 2001` serves the console on `telnet 127.0.0.1 2001` (add

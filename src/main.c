@@ -29,6 +29,8 @@ static void usage(FILE *fp)
 "      --rom-scrambled MODE  auto|yes|no (default auto: detected from vectors)\n"
 "      --ags-image FILE    AGS: PROM1 system image (cdata), mapped at the\n"
 "                          variant's PROM1 bank (0x01080000/0x01400000)\n"
+"      --c4000-image FILE  c4000: IOS image, served to the monitor as a\n"
+"                          fabricated PROM1 EPROM block at 0x01020000\n"
 "  -f, --flash FILE        system flash contents, e.g. an IOS image\n"
 "      --flash-size MB     4 or 8 (one SIMM) or 16 (two 8 MB SIMMs); default 8,\n"
 "                          or 16 when the --flash image needs it\n"
@@ -47,8 +49,10 @@ static void usage(FILE *fp)
 "                          AGS: 0x2101 boot the PROM1 image, 0x2104 try network\n"
 "                          boot then fall back to PROM1; default 0xffff reaches\n"
 "                          the monitor prompt\n"
-"  -m, --ram MB            DRAM size: 4, 8 or 16 (default 8; the 4000 defaults\n"
-"                          to 16, its monitor sizes for it)\n"
+"  -m, --ram MB            DRAM size (default 8; the 4000 defaults to 16):\n"
+"                          2500: 4, 8 or 16; 4000: 8, 16 or 32 (32 = main +\n"
+"                          a 16 MB expansion bank); the AGS is fixed at 8 MB\n"
+"                          and rejects -m\n"
 "\n"
 "Board identity (X24C44 cookie):\n"
 "  -c, --cookie FILE       32-byte cookie image; the options below override\n"
@@ -171,11 +175,12 @@ int main(int argc, char **argv)
            OPT_TELNET, OPT_TELNET_WAIT, OPT_REALTIME, OPT_IDLE, OPT_IDLE_PC,
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
-           OPT_PLATFORM, OPT_AGS_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
+           OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
            OPT_AUX };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
+        { "c4000-image",   required_argument, 0, OPT_C4000_IMAGE },
         { "card",          required_argument, 0, OPT_CARD },
         { "aux",           required_argument, 0, OPT_AUX },
         { "ethernet",      required_argument, 0, OPT_ETHERNET },
@@ -289,6 +294,7 @@ int main(int argc, char **argv)
             break;
         }
         case OPT_AGS_IMAGE:   cfg.ags_image = optarg; break;
+        case OPT_C4000_IMAGE: cfg.c4000_image = optarg; break;
         case OPT_CARD:
             if (n_card_sels == AGS_SEL_MAX) {
                 fprintf(stderr, "too many --card options\n");
@@ -450,6 +456,10 @@ int main(int argc, char **argv)
             fprintf(stderr, "--aux is AGS-only: the 2500 has no AUX port\n");
             return 1;
         }
+        if (cfg.c4000_image) {
+            fprintf(stderr, "--c4000-image is c4000-only: the 2500 boots from flash\n");
+            return 1;
+        }
     } else if (cfg.platform == PLATFORM_C4000) {
         /* The 4000 has no Multibus cage and no 2500-style
          * fixed Ethernet/serial ports, so none of those options apply. RAM
@@ -464,6 +474,15 @@ int main(int argc, char **argv)
         if (!ram_given)
             cfg.ram_mb = 16;
     } else {
+        if (ram_given) {
+            fprintf(stderr, "the AGS RAM is fixed at 8 MB; -m/--ram does not apply\n");
+            return 1;
+        }
+        if (cfg.c4000_image) {
+            fprintf(stderr, "--c4000-image is c4000-only: the AGS loads its PROM1 "
+                    "image with --ags-image\n");
+            return 1;
+        }
         if (cfg.eth[0] || cfg.eth[1] || cfg.serial[0] || cfg.serial[1]) {
             fprintf(stderr, "--eth0/--eth1/--serial0/--serial1 are 2500-only: the "
                     "AGS fits cards with --card\n");
