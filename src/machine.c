@@ -29,6 +29,7 @@
 #include "dev/c4000_eim.h"
 #include "dev/scc.h"
 #include "host/auxline.h"
+#include "host/env.h"
 #include "host/console.h"
 #include "host/net.h"
 #include "cpu/musashi/m68k.h"
@@ -466,6 +467,9 @@ static int init_c4000_devices(void)
     if (c4000_eim_init(cfg.nim_eth) != 0)
         return -1;
 
+    if (cfg.env_tcp && env_open(cfg.env_tcp) != 0)
+        return -1;
+
     LOGI("machine", "Cisco 4000: control/status registers, board cookie, "
          "1 MB shmem window, 8254 timer, DUART console (channel A)");
     return 0;
@@ -794,6 +798,7 @@ static enum stop_reason run_slice(int cycles, bool poll_host)
         hd64570_poll_rx();
         ags_mci_poll();
         ags_csce_poll();
+        env_poll();
         switch (console_poll()) {
         case CONS_QUIT:
             return STOP_QUIT;
@@ -907,6 +912,7 @@ void machine_shutdown(void)
         csce_nets[i] = NULL;
     }
     auxline_close();
+    env_close();
     bus_free();
 }
 

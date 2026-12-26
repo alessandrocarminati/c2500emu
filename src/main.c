@@ -117,6 +117,11 @@ static void usage(FILE *fp)
 "                          tap:NAME, udp:LPORT:HOST:RPORT), e.g.\n"
 "                          --nim eim@0,eth=udp:5001:127.0.0.1:4000\n"
 "\n"
+"Cisco 4000 environmental control (--platform c4000 only):\n"
+"      --env-tcp tcp:PORT  serve a line protocol on 127.0.0.1:PORT to read and\n"
+"                          set the emulated temperature: 'temp', 'temp normal',\n"
+"                          'temp hot' (one client at a time)\n"
+"\n"
 "Run control:\n"
 "      --max-cycles N      stop after N CPU cycles (20 MHz clock)\n"
 "      --until TEXT        stop once the console prints TEXT (exit 0)\n"
@@ -184,7 +189,7 @@ int main(int argc, char **argv)
            OPT_DEBUG, OPT_LOAD_STATE, OPT_ETH0, OPT_ETH1, OPT_SERIAL0, OPT_SERIAL1,
            OPT_BOARD, OPT_CONFREG, OPT_NVRAM_RO, OPT_MAC, OPT_SERIAL_NUMBER, OPT_SAVE_COOKIE,
            OPT_PLATFORM, OPT_AGS_IMAGE, OPT_C4000_IMAGE, OPT_CARD, OPT_ETHERNET, OPT_SERIAL,
-           OPT_AUX, OPT_NIM };
+           OPT_AUX, OPT_ENV_TCP, OPT_NIM };
     static const struct option opts[] = {
         { "platform",      required_argument, 0, OPT_PLATFORM },
         { "ags-image",     required_argument, 0, OPT_AGS_IMAGE },
@@ -192,6 +197,7 @@ int main(int argc, char **argv)
         { "card",          required_argument, 0, OPT_CARD },
         { "nim",           required_argument, 0, OPT_NIM },
         { "aux",           required_argument, 0, OPT_AUX },
+        { "env-tcp",       required_argument, 0, OPT_ENV_TCP },
         { "ethernet",      required_argument, 0, OPT_ETHERNET },
         { "serial",        required_argument, 0, OPT_SERIAL },
         { "rom",           required_argument, 0, 'r' },
@@ -411,6 +417,7 @@ int main(int argc, char **argv)
         case OPT_SERIAL0:     cfg.serial[0] = optarg; break;
         case OPT_SERIAL1:     cfg.serial[1] = optarg; break;
         case OPT_AUX:         cfg.aux = optarg; break;
+        case OPT_ENV_TCP:     cfg.env_tcp = optarg; break;
         case OPT_BOARD:
             cfg.board = (int)parse_u64(optarg, "board");
             if (cfg.board != 2501 && cfg.board != 2514) {
@@ -481,6 +488,10 @@ int main(int argc, char **argv)
             fprintf(stderr, "--c4000-image is c4000-only: the 2500 boots from flash\n");
             return 1;
         }
+        if (cfg.env_tcp) {
+            fprintf(stderr, "--env-tcp is c4000-only: the 2500 has no environmental controls\n");
+            return 1;
+        }
         if (n_nim_sels) {
             fprintf(stderr, "--nim is c4000-only: the 2500's Ethernet is fixed "
                     "(--eth0/--eth1)\n");
@@ -510,6 +521,10 @@ int main(int argc, char **argv)
         if (cfg.c4000_image) {
             fprintf(stderr, "--c4000-image is c4000-only: the AGS loads its PROM1 "
                     "image with --ags-image\n");
+            return 1;
+        }
+        if (cfg.env_tcp) {
+            fprintf(stderr, "--env-tcp is c4000-only: the AGS has no environmental controls\n");
             return 1;
         }
         if (n_nim_sels) {

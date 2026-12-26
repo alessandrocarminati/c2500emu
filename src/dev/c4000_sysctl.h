@@ -25,4 +25,10 @@ void    c4000_shmem_dma_write8(uint32_t off, uint8_t v);
 bool c4000_sysctl_evenpar(void);
 bool c4000_sysctl_parity_error(uint32_t lanes);  /* latch lanes; fault? */
 
+/* Overtemperature: CONTROL bit 25 is active-low hardware status
+ * (1 = normal). The CPU cannot write it; these are for the operator
+ * interfaces (the monitor's env command and --env-tcp). */
+void c4000_set_overtemp(bool hot);
+bool c4000_get_overtemp(void);
+
 #endif

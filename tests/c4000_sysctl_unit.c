@@ -75,7 +75,9 @@ static bool test_reset_zero(void)
     const io_region *ctl = c4000_ctl_region();
     const io_region *st = c4000_status_region();
     c4000_sysctl_reset();
-    REQUIRE(read32(ctl, 0) == 0);
+    /* CONTROL reads back with OVER_TEMP (bit 25, active-low: 1 = normal) set;
+     * the status register reads 0. Bit 25 is outside the error-3 mask. */
+    REQUIRE(read32(ctl, 0) == 0x02000000u);
     REQUIRE(read32(st, 0) == 0);
     REQUIRE((read32(ctl, 0) & CTL_E3_MASK) == 0);
     REQUIRE((read32(st, 0) & SHMEM_E3_MASK) == 0);
@@ -87,13 +89,14 @@ static bool test_readback(void)
     const io_region *ctl = c4000_ctl_region();
     const io_region *st = c4000_status_region();
     c4000_sysctl_reset();
-    /* The monitor's initial control value (0xf098) write + readback: the error-4 check */
+    /* INITIAL_CONTROL (0xf098) write + readback: the error-4 check. Bit 25
+     * (OVER_TEMP) is read-only and stays set, so the readback carries it too. */
     write32(ctl, 0, 0xf098u);
-    REQUIRE(read32(ctl, 0) == 0xf098u);
+    REQUIRE(read32(ctl, 0) == 0x0200f098u);
     REQUIRE((read32(ctl, 0) & CTL_E3_MASK) != 0);   /* the written bits stick */
     /* every writable bit round-trips -- except the read-only PERR lanes
-     * (bits 31:28), which ignore the write -- and the two registers are
-     * independent */
+     * (bits 31:28) and OVER_TEMP (bit 25), which ignore the write -- and the
+     * two registers are independent */
     write32(ctl, 0, 0xdeadbeefu);
     write32(st, 0, 0x12345678u);
     REQUIRE(read32(ctl, 0) == 0x0eadbeefu);
@@ -103,7 +106,7 @@ static bool test_readback(void)
     write32(ctl, 0, 0x00000000u);
     REQUIRE(read32(st, 0) == 0x00345678u);         /* status untouched */
     c4000_sysctl_reset();
-    REQUIRE(read32(ctl, 0) == 0);
+    REQUIRE(read32(ctl, 0) == 0x02000000u);        /* OVER_TEMP set again */
     REQUIRE(read32(st, 0) == 0);
     return true;
 }
@@ -115,23 +118,25 @@ static bool test_parity_ctl(void)
 {
     const io_region *ctl = c4000_ctl_region();
     c4000_sysctl_reset();
-    /* bits 31:28 are read-only: a write cannot set them */
+    /* bits 31:28 are read-only: a write cannot set them. Bit 25 (OVER_TEMP)
+     * is also read-only and reads 1 throughout, so every readback below
+     * carries it. */
     write32(ctl, 0, 0xf0000008u);
-    REQUIRE(read32(ctl, 0) == 0x00000008u);
+    REQUIRE(read32(ctl, 0) == 0x02000008u);
     /* a parity error latches the lanes; without ENABLE_BERR it does not
      * fault (the data is returned instead) */
     REQUIRE(c4000_sysctl_parity_error(0x5u) == false);  /* lanes 0 and 2 */
-    REQUIRE(read32(ctl, 0) == 0xa0000008u);             /* bit 31 + bit 29 */
+    REQUIRE(read32(ctl, 0) == 0xa2000008u);             /* bit 31 + bit 29 */
     /* the latched lanes survive writes */
     write32(ctl, 0, 0x00000000u);
-    REQUIRE(read32(ctl, 0) == 0xa0000000u);
+    REQUIRE(read32(ctl, 0) == 0xa2000000u);
     /* a 0-to-1 change of PARITY_CLEAR clears them */
     write32(ctl, 0, 0x00000080u);
-    REQUIRE(read32(ctl, 0) == 0x00000080u);
+    REQUIRE(read32(ctl, 0) == 0x02000080u);
     /* with ENABLE_BERR set, the fault decision is true */
     write32(ctl, 0, 0x00000020u);
     REQUIRE(c4000_sysctl_parity_error(0x1u) == true);
-    REQUIRE(read32(ctl, 0) == 0x80000020u);
+    REQUIRE(read32(ctl, 0) == 0x82000020u);
     c4000_sysctl_reset();
     return true;
 }
@@ -217,6 +222,33 @@ static bool test_shmem_wrap(void)
     return true;
 }
 
+/* OVER_TEMP (bit 25) is active-low hardware status (1 = normal). It
+ * reads set after reset; the operator setter drives it; a CPU write cannot
+ * change it. */
+static bool test_overtemp(void)
+{
+    const io_region *ctl = c4000_ctl_region();
+    c4000_sysctl_reset();
+    REQUIRE(read32(ctl, 0) == 0x02000000u);           /* normal */
+    REQUIRE(c4000_get_overtemp() == false);
+    c4000_set_overtemp(true);                         /* hot: bit clears */
+    REQUIRE(c4000_get_overtemp() == true);
+    REQUIRE((read32(ctl, 0) & 0x02000000u) == 0);
+    c4000_set_overtemp(false);                        /* normal: bit sets */
+    REQUIRE(c4000_get_overtemp() == false);
+    REQUIRE((read32(ctl, 0) & 0x02000000u) != 0);
+    /* a CPU write cannot change bit 25: all-ones while normal keeps it set */
+    write32(ctl, 0, 0xffffffffu);
+    REQUIRE((read32(ctl, 0) & 0x02000000u) != 0);
+    /* ... and while hot cannot bring it back */
+    c4000_set_overtemp(true);
+    write32(ctl, 0, 0xffffffffu);
+    REQUIRE((read32(ctl, 0) & 0x02000000u) == 0);
+    REQUIRE(c4000_get_overtemp() == true);
+    c4000_sysctl_reset();
+    return true;
+}
+
 /* The 4000's LANCE DMAs received frames through the shared-memory
  * window. A DMA write must store parity under the current generation mode,
  * so the CPU's read-back -- which checks it -- returns the data and raises
@@ -265,6 +297,7 @@ int main(void)
         { "parity-ctl", test_parity_ctl },
         { "shmem-parity", test_shmem_parity },
         { "shmem-wrap", test_shmem_wrap },
+        { "overtemp", test_overtemp },
         { "dma-parity", test_dma_parity },
     };
     unsigned passed = 0, failed = 0;

@@ -52,6 +52,7 @@
 /* CONTROL register bits. The PERR lanes are
  * hardware status: read-only to the CPU, set only by parity errors. */
 #define C4000_CTL_PERR_MASK     0xf0000000u  /* PARITY0-3: byte lanes 0-3 */
+#define C4000_CTL_OVER_TEMP     0x02000000u  /* over temp; 0 if over temp (1 = normal) */
 #define C4000_CTL_PARITY_CLEAR  0x00000080u  /* clear parity err, 0-to-1 */
 #define C4000_CTL_ENABLE_BERR   0x00000020u  /* enable bus err, active hi */
 #define C4000_CTL_PARITY_GEN    0x00000008u  /* 0: even par, 1: odd par */
@@ -84,8 +85,12 @@ static void ctl_write16(void *o, uint32_t off, uint16_t v)
     (void)o;
     uint32_t old = s.control;
     if (off == 0)
-        /* bits 31:28 are the PERR lanes: read-only, the write keeps them */
-        s.control = (s.control & 0xf000ffffu) | ((uint32_t)(v & 0x0fff) << 16);
+        /* bits 31:28 are the PERR lanes and bit 25 OVER_TEMP are read-only
+         * hardware status: the write keeps them. The monitor's error-4 check
+         * writes INITIAL_CONTROL (0xf098) as a 32-bit longword with an empty
+         * upper halfword, so without this the temperature bit
+         * would be cleared at every boot and IOS would log OVERTEMP forever. */
+        s.control = (s.control & 0xf200ffffu) | ((uint32_t)(v & 0x0dff) << 16);
     else
         s.control = (s.control & 0xffff0000u) | v;
     /* A 0-to-1 change of PARITY_CLEAR clears the latched lanes: the ROM's
@@ -289,7 +294,10 @@ void c4000_sysctl_reset(void)
         memset(shmem_par, 0xff, sizeof shmem_par);
         par_init = true;
     }
-    s.control = 0;
+    /* The thermal circuit holds the board at normal temperature, so the
+     * active-low OVER_TEMP bit (1 = normal) reads set after reset; bit 25 is
+     * outside the monitor's error-3 mask, so this is safe. */
+    s.control = C4000_CTL_OVER_TEMP;
     s.status = 0;
     /* shmem keeps its contents across a soft reset, as the hardware does;
      * only the power-on value is zero (BSS). */
@@ -312,6 +320,24 @@ bool c4000_sysctl_parity_error(uint32_t lanes)
             s.control |= 0x80000000u >> i;
     LOGD("c4000", "parity error lanes %x -> control %08x", lanes, s.control);
     return (s.control & C4000_CTL_ENABLE_BERR) != 0;
+}
+
+/* The thermal circuit is hardware status, not software-writable: the monitor
+ * and IOS can only read bit 25. These set and read it for the operator
+ * interfaces (the monitor's env command and --env-tcp). Active-low: the bit
+ * is clear when hot. */
+void c4000_set_overtemp(bool hot)
+{
+    if (hot)
+        s.control &= ~C4000_CTL_OVER_TEMP;
+    else
+        s.control |= C4000_CTL_OVER_TEMP;
+    LOGD("c4000", "overtemp %s -> control %08x", hot ? "hot" : "normal", s.control);
+}
+
+bool c4000_get_overtemp(void)
+{
+    return (s.control & C4000_CTL_OVER_TEMP) == 0;
 }
 
 void c4000_sysctl_info(FILE *fp)

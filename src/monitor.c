@@ -25,6 +25,7 @@
 #include "dev/ags_sysctl.h"
 #include "dev/ags_nvram.h"
 #include "dev/ags_mci.h"
+#include "dev/c4000_sysctl.h"
 #include "machine.h"
 #include "host/console.h"
 
@@ -55,6 +56,7 @@ static const char help_text[] =
 "  bt                    backtrace through the A6 frame chain\n"
 "  hist [N]              last N executed instructions (default 16, max 64)\n"
 "  info                  device state\n"
+"  env temp [normal|hot] Cisco 4000 temperature status and control\n"
 "Idle skipping (see --idle):\n"
 "  idle                  state and idle PC\n"
 "  idle find             survey for the idle loop on continue, log its PC\n"
@@ -528,6 +530,17 @@ enum stop_reason monitor_session(enum stop_reason why)
             history(argc > 1 ? atoi(argv[1]) : 16);
         } else if (!strcmp(c, "info")) {
             cmd_info();
+        } else if (!strcmp(c, "env")) {
+            if (machine_platform() != PLATFORM_C4000)
+                printf("env: only the Cisco 4000 has environmental controls\n");
+            else if (argc == 1 || (argc == 2 && !strcmp(argv[1], "temp")))
+                printf("temperature: %s\n", c4000_get_overtemp() ? "hot" : "normal");
+            else if (argc == 3 && !strcmp(argv[1], "temp") &&
+                     (!strcmp(argv[2], "normal") || !strcmp(argv[2], "hot"))) {
+                c4000_set_overtemp(!strcmp(argv[2], "hot"));
+                printf("temperature: %s\n", c4000_get_overtemp() ? "hot" : "normal");
+            } else
+                printf("usage: env temp [normal | hot]\n");
         } else if (!strcmp(c, "idle")) {
             uint32_t ipc;
             if (argc == 1)

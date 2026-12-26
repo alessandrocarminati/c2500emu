@@ -79,6 +79,12 @@ cable. IOS then lists an Ethernet interface:
 Only the single-port Ethernet card (EIM) is modelled; empty slots bus-error, as
 on the real backplane.
 
+The 4000's environmental controls are exposed two ways: the monitor command
+`env temp [normal|hot]` sets the overtemperature status bit, and
+`--env-tcp tcp:PORT` serves a line protocol on 127.0.0.1:PORT (`temp` reads
+it, `temp normal` / `temp hot` set it) for changing the temperature while
+the router runs. The 2500 and the AGS have no such controls.
+
 The router console is on stdin/stdout. On a terminal, `Ctrl-]` then `q`
 quits, `b` sends a BREAK, `r` dumps the CPU registers. Alternatively
 `--telnet 2001` serves the console on `telnet 127.0.0.1 2001` (add

@@ -10,7 +10,7 @@ MUSASHI := src/cpu/musashi
 
 APP_SRC := src/main.c src/machine.c src/bus.c src/cpu.c src/intc.c src/loader.c src/log.c src/state.c src/monitor.c src/idle.c src/ags_cards.c \
            src/dev/sysctl.c src/dev/nvram.c src/dev/cookie.c src/dev/timer.c \
-           src/dev/duart.c src/dev/flash.c src/dev/lance.c src/dev/hd64570.c src/dev/ags_sysctl.c src/dev/ags_nvram.c src/dev/ags_csce.c src/dev/ags_mci.c src/dev/c4000_sysctl.c src/dev/c4000_eim.c src/dev/scc.c src/host/auxline.c src/host/console.c src/host/net.c
+           src/dev/duart.c src/dev/flash.c src/dev/lance.c src/dev/hd64570.c src/dev/ags_sysctl.c src/dev/ags_nvram.c src/dev/ags_csce.c src/dev/ags_mci.c src/dev/c4000_sysctl.c src/dev/c4000_eim.c src/dev/scc.c src/host/auxline.c src/host/env.c src/host/console.c src/host/net.c
 APP_OBJ := $(APP_SRC:src/%.c=$(BUILD)/%.o)
 MCI_UNIT_OBJ := $(BUILD)/tests/ags_mci_unit.o $(BUILD)/dev/ags_mci.o \
                 $(BUILD)/host/net.o $(BUILD)/state.o $(BUILD)/intc.o $(BUILD)/log.o $(BUILD)/bus.o
